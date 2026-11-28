@@ -37,6 +37,8 @@ import { BrowserCaptureBar, BrowserShareBar } from './BrowserCaptureBar.tsx'
 import { canRecordBrowser, useBrowserRecording } from './useBrowserRecording.ts'
 import { readBrowserRecordingSettings } from './BrowserRecordingSettings.tsx'
 import { useBrowserShare } from './useBrowserShare.ts'
+import { BrowserNewTab } from './BrowserNewTab.tsx'
+import { recordBrowserRecent } from '../browser/browser-recents.ts'
 import type {} from './BrowserProfilePicker.tsx'
 import css from './Browser.module.css'
 
@@ -175,6 +177,11 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
     && frame.address === 'observed' && error === undefined && target !== undefined
     ? `${state?.addressRevision ?? 0}:${target.url}` : undefined
   const findAvailable = visiblePageKey !== undefined && !frame.loading
+  const listLocalServers = !privateBrowsing && profileId === undefined ? props.listLocalServers : undefined
+  const visited = listLocalServers !== undefined && findAvailable ? frame.target : undefined
+  useEffect(() => {
+    if (visited !== undefined) recordBrowserRecent(visited)
+  }, [visited])
   const findUrl = findAvailable ? target?.url : undefined
   const openFind = useCallback(() => {
     if (findUrl === undefined) return
@@ -371,11 +378,13 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
               {t('restore.action')}
             </Button>
           </section>}
-          {restoreTarget === undefined && (target === undefined || frame.loading) && error === undefined && (
+          {tab.visible && listLocalServers !== undefined && target === undefined && !frame.loading && error === undefined
+            && mountEpoch !== 0 && initialUrl.current === undefined
+            ? <BrowserNewTab listLocalServers={listLocalServers} open={(url) => { loadUrl(tab.id, url) }} t={t} />
+            : restoreTarget === undefined && (target === undefined || frame.loading) && error === undefined &&
             <div className={css.placeholder}>
               <div className={css.start}>{t(target === undefined ? 'start' : 'loading')}</div>
-            </div>
-          )}
+            </div>}
           {poppedOut && <div className={css.popoutPlaceholder} role="status">{t('page.popout.detached')}</div>}
         </div>
         {unknown && <p className={css.limit}>{t('address.unknown')}</p>}

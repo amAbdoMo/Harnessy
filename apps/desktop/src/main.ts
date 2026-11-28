@@ -66,6 +66,7 @@ import { readApplicationDialogTheme } from './application-dialog-theme.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
 import { DesktopBrowserGuests } from './browser-guests.ts'
 import { DesktopBrowserPopout } from './browser-popout.ts'
+import { discoverLocalBrowserServers } from './browser-local-servers.ts'
 import { DesktopBrowserPreview } from './browser-preview.ts'
 import { BrowserProjectAccess, browserProjectId } from './browser-project-access.ts'
 import type { DesktopBrowserLeaseId } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
@@ -1118,6 +1119,12 @@ async function main(): Promise<void> {
   ipcMain.handle(DESKTOP_IPC.browserStatus, (event, lease: DesktopBrowserLeaseId) => {
     assertProductSender(event)
     return browserPreview.status(event.sender, lease)
+  })
+  let localServerDiscovery: Promise<readonly string[]> | undefined
+  ipcMain.handle(DESKTOP_IPC.browserListLocalServers, (event) => {
+    assertProductSender(event)
+    localServerDiscovery ??= discoverLocalBrowserServers(hostUrl).finally(() => { localServerDiscovery = undefined })
+    return localServerDiscovery
   })
   ipcMain.handle(DESKTOP_IPC.browserSetPopout, (event, lease: DesktopBrowserLeaseId, open: unknown) => {
     assertProductSender(event)

@@ -80,6 +80,7 @@ export function createDesktopBrowserBridge(): DesktopBrowserBridge {
     setZoom: (lease, factor) => ipcRenderer.invoke(DESKTOP_IPC.browserSetZoom, lease, factor) as Promise<number>,
     openDevTools: lease => ipcRenderer.invoke(DESKTOP_IPC.browserOpenDevTools, lease) as Promise<void>,
     ...(process.platform === 'win32' ? {
+      listLocalServers: () => ipcRenderer.invoke(DESKTOP_IPC.browserListLocalServers) as Promise<readonly string[]>,
       setPopout: (lease: DesktopBrowserLeaseId, open: boolean) =>
         ipcRenderer.invoke(DESKTOP_IPC.browserSetPopout, lease, open) as Promise<void>,
       onPopoutChanged: (lease: DesktopBrowserLeaseId, listener: (open: boolean) => void) => {

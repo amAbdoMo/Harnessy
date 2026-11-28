@@ -50,6 +50,8 @@ The toolbar uses labeled icon buttons for navigation, tab control and annotation
 
 On Desktop, the address field suggests up to ten recent addresses from the current ordinary tab. Select one or use the arrow keys and Enter to reopen it. Suggestions last for the live tab and exclude saved-account pages.
 
+In a blank ordinary Windows tab, **Local servers** lists web servers reachable on this PC through loopback. Click one to open it in the current tab. **Recently used** keeps up to eight pages after a restart. You can remove individual entries. The list excludes saved-profile and incognito visits, and strips query strings and fragments from saved addresses.
+
 On Desktop, **Stop loading** replaces **Reload** during a navigation. The **Page actions** menu can reload a loaded page without the HTTP cache or add a screenshot and page details to the chat draft. Choose **Find in page** on a human-controlled ordinary tab to highlight matches in the native page. On Windows, press Ctrl+F while the browser tab has focus. Enter selects the next match, Shift+Enter selects the previous one, and Escape clears highlights and closes search. **Open responsive preview** opens the current ordinary page in a separate tab with [phone and tablet controls](../ui-device-preview/README.md).
 
 On Windows, press Ctrl+Shift+T to reopen the most recently closed ordinary or saved-profile browser tab in this chat. An ordinary tab opens at its last recorded address with fresh navigation history. A saved-profile tab opens at the profile’s current landing page. Recently closed addresses are available until the app closes.

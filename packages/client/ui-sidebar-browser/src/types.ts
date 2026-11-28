@@ -274,6 +274,8 @@ export interface DesktopBrowserBridge {
   setZoom?(lease: DesktopBrowserLeaseId, factor: number): Promise<number>
   /** @param lease - locally controlled ordinary page. @returns after native inspector dispatch. */
   openDevTools?(lease: DesktopBrowserLeaseId): Promise<void>
+  /** @returns reachable local web server addresses for the Windows start page. */
+  listLocalServers?(): Promise<readonly string[]>
   /** @param lease - attached ordinary guest. @param open - open or dock the preview. @returns after native dispatch. */
   setPopout?(lease: DesktopBrowserLeaseId, open: boolean): Promise<void>
   /** @param lease - source guest. @param listener - viewer visibility change. @returns an unsubscribe callback. */

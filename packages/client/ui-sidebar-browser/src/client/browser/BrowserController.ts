@@ -428,6 +428,8 @@ export interface BrowserTabControllers {
 
 /** Plain Slot callbacks and framework-bound state sources, not a desktop protocol. */
 export interface BrowserInjected extends BrowserTabControllers {
+  /** @returns reachable local web server addresses when the carrier supports the Windows start page. */
+  readonly listLocalServers?: (() => Promise<readonly string[]>) | undefined
   /** Stage annotated browser feedback in this Session composer.
    * @param file - annotated PNG. @param text - page and selection context. @returns whether accepted.
    */

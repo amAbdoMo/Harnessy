@@ -28,6 +28,7 @@ export const DESKTOP_IPC = {
   browserControl: 'dsh-desktop:browser-control',
   browserStatus: 'dsh-desktop:browser-status',
   browserSetPopout: 'dsh-desktop:browser-set-popout',
+  browserListLocalServers: 'dsh-desktop:browser-list-local-servers',
   browserPopoutChanged: 'dsh-desktop:browser-popout-changed',
   browserProjectAccessList: 'dsh-desktop:browser-project-access-list',
   browserProjectAccessSet: 'dsh-desktop:browser-project-access-set',

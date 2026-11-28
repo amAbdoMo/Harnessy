@@ -247,6 +247,7 @@ export function apply(ctx: Context): void {
             ...createBrowserControllers(actions, factory(sessionId), tabId =>
               openTabs.getSnapshot().some(tab => tab.sessionId === sessionId && tab.tabId === tabId), () => websiteProfiles.getSnapshot()),
             profiles: profileCommands,
+            listLocalServers: desktop?.listLocalServers,
             addFeedback: desktop === undefined ? undefined : (file, text) => {
               const actx = scope.sessions.scope(sessionId)
               const conversation = actx?.get('conversation')
