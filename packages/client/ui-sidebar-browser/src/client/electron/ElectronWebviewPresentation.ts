@@ -89,7 +89,10 @@ export class ElectronWebviewPresentation implements BrowserPresentation {
     this.fit.observe(host)
   }
 
-  /** @param dimensions - fixed layout, or undefined for fill. Keep the webview attached. */
+  /**
+   * Refit the viewport while keeping its guest attached.
+   * @param dimensions - fixed layout, or undefined for fill.
+   */
   setDimensions(dimensions: BrowserDimensions | undefined): void {
     this.dimensions = dimensions ?? null
     this.updateDimensions()

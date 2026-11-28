@@ -81,7 +81,11 @@ const ROTATED_PRESET = {
   fill: 'fill', custom: 'custom', phone: 'phoneLandscape', phoneLandscape: 'phone', tablet: 'tabletLandscape', tabletLandscape: 'tablet',
 } as const satisfies Record<BrowserViewportPreset, BrowserViewportPreset>
 
-/** @param layout - current viewport. @returns the transposed viewport, with fill unchanged. */
+/**
+ * Swap the width and height of a fixed viewport.
+ * @param layout - current viewport.
+ * @returns the transposed viewport, or the original fill layout.
+ */
 export function rotateBrowserViewport(layout: BrowserViewportLayout): BrowserViewportLayout {
   const { dimensions } = layout
   if (dimensions === undefined) return layout

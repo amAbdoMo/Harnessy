@@ -242,7 +242,10 @@ export class BrowserController implements HostObservable<BrowserControllerState>
     return this.page.frame.setZoom(factor)
   }
 
-  /** @param action - preset selection or rotation for the mounted ordinary tab. */
+  /**
+   * Change the displayed viewport of the mounted tab.
+   * @param action - preset selection or rotation for the mounted ordinary tab.
+   */
   setViewportLayout(action: BrowserViewportAction): void {
     if (!this.disposed) this.page.frame.setViewportLayout?.(action)
   }
