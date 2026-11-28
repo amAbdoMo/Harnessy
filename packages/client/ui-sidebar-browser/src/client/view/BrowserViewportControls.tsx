@@ -26,7 +26,7 @@ function DimensionField({ label, hint, size, apply }: {
     if (parsed !== undefined && parsed !== size) apply(parsed)
     setDraft(undefined)
   }
-  return <Input className={css.viewportInput} inputMode="numeric" aria-label={label} aria-invalid={parsed === undefined}
+  return <Input className={css.viewportInput as string} inputMode="numeric" aria-label={label} aria-invalid={parsed === undefined}
     title={hint} value={draft ?? String(size)} onChange={(event) => { setDraft(event.target.value) }} onBlur={commit}
     onKeyDown={(event) => {
       if (event.key === 'Escape' && draft !== undefined) {
