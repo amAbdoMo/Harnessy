@@ -37,6 +37,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
   private revision = 0
   private firstDocument = true
   private checkpoint: BrowserTarget | undefined
+  private readonly privateBrowsing: boolean
   private disposal: Promise<void> | undefined
   private attachment: AbortController | undefined
   private readonly releases = new Set<Promise<void>>()
@@ -60,16 +61,19 @@ export class ElectronWebViewImpl implements BrowserFrame {
     private readonly requests?: WebsiteRequestPage, private readonly defaults?: BrowserDefaults) {
     // A saved-profile page has no restorable address: a signed-in address can
     // carry a one-time token, so its navigation is never written.
-    this.checkpoint = options.profileId === undefined ? currentBrowserTarget(options.initial) : undefined
+    this.privateBrowsing = options.incognito === true || options.personalProfile === true
+    this.checkpoint = options.profileId === undefined && !this.privateBrowsing ? currentBrowserTarget(options.initial) : undefined
+    const ordinaryTools = options.profileId === undefined && !this.privateBrowsing
     const viewportLayout = defaults === undefined ? undefined : browserViewportLayout(defaults.viewport, defaults.customDimensions)
     this.store = createSnapshotStore({ ...emptyBrowserFrame(),
+      ...(this.privateBrowsing ? { humanControl: true } : {}),
       ...(viewportLayout === undefined ? {} : { viewportLayout }),
-      ...(options.profileId === undefined && bridge.captureRecordingFrame !== undefined ? { recordingSupported: true } : {}),
-      ...(options.profileId === undefined && bridge.beginRemoteShare !== undefined && bridge.endRemoteShare !== undefined
+      ...(ordinaryTools && bridge.captureRecordingFrame !== undefined ? { recordingSupported: true } : {}),
+      ...(ordinaryTools && bridge.beginRemoteShare !== undefined && bridge.endRemoteShare !== undefined
         ? { remoteShareSupported: true } : {}),
-      ...(options.profileId === undefined && bridge.beginPhoneShare !== undefined && bridge.endRemoteShare !== undefined
+      ...(ordinaryTools && bridge.beginPhoneShare !== undefined && bridge.endRemoteShare !== undefined
         ? { phoneShareSupported: true } : {}),
-      ...(options.profileId === undefined && bridge.openDevTools !== undefined ? { devToolsAvailable: true } : {}),
+      ...(ordinaryTools && bridge.openDevTools !== undefined ? { devToolsAvailable: true } : {}),
     })
     if (options.profileId === undefined) this.setViewport = (viewport) => {
       if (this.lifetime.signal.aborted) return
@@ -390,12 +394,13 @@ export class ElectronWebViewImpl implements BrowserFrame {
           if (!signal.aborted) this.commandFailed(error)
         })
     }
-    const unsubscribeControl = this.options.sessionId === undefined ? () => {} : this.bridge.onControlChanged?.(() => {
-      void this.refreshControl().catch((error: unknown) => { if (!signal.aborted) this.commandFailed(error) })
-    })
+    const unsubscribeControl = this.options.sessionId === undefined || this.privateBrowsing ? undefined
+      : this.bridge.onControlChanged?.(() => {
+        void this.refreshControl().catch((error: unknown) => { if (!signal.aborted) this.commandFailed(error) })
+      })
     if (unsubscribeControl !== undefined) signal.addEventListener('abort', unsubscribeControl, { once: true })
     element.addEventListener('dom-ready', () => {
-      if (this.options.sessionId === undefined || this.bridge.bind === undefined) {
+      if (this.options.sessionId === undefined || this.bridge.bind === undefined || this.privateBrowsing) {
         this.requests?.bind(binding)
         this.ready = true
         this.observe(this.store.getSnapshot().address !== 'requested')
@@ -465,14 +470,16 @@ export class ElectronWebViewImpl implements BrowserFrame {
     const profile = this.options.profileId
     // A saved-profile page uses that account's persistent partition instead of
     // the Workspace-keyed one, so its sign-in survives until the user clears it.
-    if (profile !== undefined) return this.bridge.profiles.acquire(profile)
+    if (profile !== undefined) return this.options.personalProfile === true
+      ? this.bridge.profiles.acquire(profile, this.pending?.url) : this.bridge.profiles.acquire(profile)
     this.workspaceKey ??= await this.workspace(attachmentSignal)
     while (!attachmentSignal.aborted) {
       const addressHint = this.pending?.url
-      const reservation = this.defaults === undefined ? await this.bridge.acquire(this.workspaceKey, addressHint)
-        : await this.bridge.acquire(this.workspaceKey, addressHint, {
-          appearance: this.defaults.appearance, zoomFactor: this.zoomOverride ?? this.defaults.zoomFactor,
-        })
+      const defaults = this.defaults === undefined ? undefined
+        : { appearance: this.defaults.appearance, zoomFactor: this.zoomOverride ?? this.defaults.zoomFactor }
+      const reservation = this.options.incognito === true ? await this.bridge.acquire(this.workspaceKey, addressHint, defaults, true)
+        : defaults === undefined ? await this.bridge.acquire(this.workspaceKey, addressHint)
+          : await this.bridge.acquire(this.workspaceKey, addressHint, defaults)
       // The awaited reservation does not preserve the signal's earlier state.
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
       if (attachmentSignal.aborted || addressHint === this.pending?.url) return reservation
@@ -545,7 +552,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
     // Observed and signed-in addresses, with their queries and titles, stay out
     // of storage for a saved-profile page; only the ephemeral workspace page
     // reports where it went.
-    if (this.options.profileId !== undefined) return
+    if (this.options.profileId !== undefined || this.privateBrowsing) return
     if (target.url === this.checkpoint?.url && target.title === this.checkpoint.title) return
     this.checkpoint = target
     this.options.persist(browserAddressCheckpoint(target, this.revision))
@@ -559,7 +566,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
   }
 
   private commandFailed(error: unknown): void {
-    if (this.options.profileId === undefined) console.error('Desktop browser operation failed', error)
+    if (this.options.profileId === undefined && !this.privateBrowsing) console.error('Desktop browser operation failed', error)
     this.failed()
   }
 

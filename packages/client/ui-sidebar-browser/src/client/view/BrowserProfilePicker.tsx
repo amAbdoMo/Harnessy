@@ -46,6 +46,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       owner: {
         readonly profileId: DesktopWebsiteProfileId | undefined
         readonly openProfile: (profile: DesktopWebsiteProfile) => void
+        readonly openIncognito: () => void
       }
     }
   }
@@ -83,7 +84,7 @@ function profileRow(profile: DesktopWebsiteProfile, current: boolean, t: Browser
 
 /** Saved-profile picker: every saved account, its cleanup states, and the create entry. */
 export function BrowserProfilePicker({
-  profiles, profileId, openProfile, useWebsiteProfiles, useStore, actions, listMcpServers, t,
+  profiles, profileId, openProfile, openIncognito, useWebsiteProfiles, useStore, actions, listMcpServers, t,
 }: BrowserProfilePickerProps): ReactNode {
   const state = useWebsiteProfiles(current => current)
   const draft = useStore(current => current)
@@ -154,6 +155,7 @@ export function BrowserProfilePicker({
         <MenuItemButton separatorBefore disabled={blocked} onSelect={() => { setOpen(false); setDialog('create') }}>
           {t('profiles.new')}
         </MenuItemButton>
+        <MenuItemButton onSelect={() => { setOpen(false); openIncognito() }}>{t('incognito.new')}</MenuItemButton>
         <MenuItemButton disabled={blocked} onSelect={() => { setOpen(false); setDialog('import') }}>
           {t('profiles.import.title')}
         </MenuItemButton>
@@ -171,7 +173,7 @@ export function BrowserProfilePicker({
   )
 }
 
-/** The create form: a saved profile is a user-confirmed pairing, never a discovered one. */
+/** Personal profiles and optional user-confirmed MCP connections. */
 function BrowserProfileCreate({ draft, edit, creating, onCreate, onClose, listMcpServers, importSources, t }: {
   readonly draft: DesktopWebsiteProfileInput
   readonly edit: BrowserProfilePickerProps['actions']['edit']
@@ -183,8 +185,9 @@ function BrowserProfileCreate({ draft, edit, creating, onCreate, onClose, listMc
   readonly t: BrowserProfilePickerProps['t']
 }): ReactNode {
   const { name, accountLabel, url, mcpServerName } = draft
+  const paired = mcpServerName !== ''
   const [importFrom, setImportFrom] = useState<DesktopWebsiteSessionImportSource>()
-  const access = importFrom === undefined ? draft.access ?? 'automatic' : 'disabled'
+  const access = paired && importFrom === undefined ? draft.access ?? 'automatic' : 'disabled'
   const [submitted, setSubmitted] = useState(false)
   const [servers, setServers] = useState<readonly WebsiteMcpOption[] | 'loading' | 'failed'>('loading')
   const [attempt, setAttempt] = useState(0)
@@ -212,7 +215,8 @@ function BrowserProfileCreate({ draft, edit, creating, onCreate, onClose, listMc
   })
   const fieldError = (field: WebsiteProfileInputIssue['field']): ReactNode => issue?.field === field
     ? <span id={errorId} role="alert" className={css.profileFieldError}>{websiteProfileFailureText(issue.reason, t)}</span> : null
-  const complete = name.trim() !== '' && url.trim() !== '' && selected
+  const needsAddress = paired || importFrom !== undefined
+  const complete = name.trim() !== '' && (!needsAddress || url.trim() !== '') && (!paired || selected)
   const blocked = creating || !complete
   const submit = (): void => {
     if (blocked) return
@@ -237,11 +241,11 @@ function BrowserProfileCreate({ draft, edit, creating, onCreate, onClose, listMc
       <div className={css.profileForm} onKeyDown={(event) => {
         if (event.key === 'Enter' && event.target instanceof HTMLInputElement) { event.preventDefault(); submit() }
       }}>
-        <div className={css.profileField}>
+        {paired && <div className={css.profileField}>
           <span className={css.profileFieldLabel}>{t('profiles.access')}</span>
           <BrowserAccessPicker access={access} disabled={creating || importFrom !== undefined} onChange={(choice) => { edit('access', choice) }} t={t} />
           <span className={css.profileFieldHint}>{t('profiles.access.hint')}</span>
-        </div>
+        </div>}
         <label className={css.profileField}>
           <span className={css.profileFieldLabel}>{t('profiles.create.name')}</span>
           <Input value={name} {...errorProps('name')} disabled={creating} data-modal-autofocus onChange={(event) => { edit('name', event.currentTarget.value) }} />
@@ -255,7 +259,7 @@ function BrowserProfileCreate({ draft, edit, creating, onCreate, onClose, listMc
         <label className={css.profileField}>
           <span className={css.profileFieldLabel}>{t('profiles.create.url')}</span>
           <Input value={url} {...errorProps('url')} aria-label={t('profiles.create.url')} disabled={creating} onChange={(event) => { edit('url', event.currentTarget.value) }} />
-          <span className={css.profileFieldHint}>{t('profiles.create.urlHint')}</span>
+          <span className={css.profileFieldHint}>{t(needsAddress ? 'profiles.create.urlHint' : 'profiles.create.optionalUrlHint')}</span>
           {fieldError('url')}
         </label>
         {importSources.length > 0 && <div className={css.profileField}>
@@ -271,8 +275,8 @@ function BrowserProfileCreate({ draft, edit, creating, onCreate, onClose, listMc
         </div>}
         <div className={css.profileField}>
           <label htmlFor={mcpId} className={css.profileFieldLabel}>{t('profiles.create.mcp')}</label>
-          <Select id={mcpId} ariaDescribedBy={mcpHintId} value={mcpServerName} disabled={creating || !connected}
-            options={[{ value: '', label: t('profiles.create.mcpPlaceholder'), disabled: true }, ...choices.map(server => ({
+          <Select id={mcpId} ariaDescribedBy={mcpHintId} value={mcpServerName} disabled={creating}
+            options={[{ value: '', label: t('profiles.create.mcpPlaceholder') }, ...choices.map(server => ({
               value: server.serverName,
               label: t(server.connected ? 'profiles.create.mcpOption' : 'profiles.create.mcpDisconnected',
                 { name: server.name, serverName: server.serverName }),

@@ -16,6 +16,8 @@ export interface BrowserTabParams {
   readonly openRequestId?: string
   readonly url?: string
   readonly profileId?: DesktopWebsiteProfileId
+  /** Use a fresh in-memory partition and omit live addresses from restoration. */
+  readonly incognito?: true
   readonly previewId?: Branded<'DevicePreviewId'>
   /** A fresh, user-requested responsive tab. Saved identities never start navigation. */
   readonly responsiveOpenId?: string

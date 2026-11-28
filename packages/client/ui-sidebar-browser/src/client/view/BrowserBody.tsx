@@ -75,7 +75,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   if (responsiveAvailable && params?.responsiveOpenId !== undefined && params.profileId === undefined && params.previewId === undefined) {
     return <BrowserResponsiveBody tab={tab} fullscreen={sidebar.fullscreen} renderSlot={props.renderSlot} t={props.t} />
   }
-  if (props.profiles !== undefined && params?.profileId !== undefined && params.url === undefined) {
+  if (props.profiles !== undefined && params?.profileId !== undefined) {
     return <BrowserDefaultProfileBody {...props} tab={tab} responsiveAvailable={responsiveAvailable} profileId={params.profileId} />
   }
   return <BrowserOrdinaryBody {...props} tab={tab} responsiveAvailable={responsiveAvailable} />
@@ -85,13 +85,15 @@ type BrowserOrdinaryBodyProps = BrowserBodyProps & {
   readonly tab: ReturnType<BrowserBodyProps['useTabInfo']>['tab']
   readonly responsiveAvailable: boolean
   readonly initialAddress?: string
+  readonly personalProfile?: boolean
 }
 
 function BrowserDefaultProfileBody(props: BrowserOrdinaryBodyProps & { readonly profileId: DesktopWebsiteProfile['id'] }): ReactNode {
   const { useWebsiteProfiles, profileId, t, profiles } = props
   const state = useWebsiteProfiles(current => current)
   const profile = state.profiles.find(candidate => candidate.id === profileId)
-  if (profile !== undefined) return <BrowserOrdinaryBody {...props} initialAddress={profile.url} />
+  if (profile !== undefined) return <BrowserOrdinaryBody {...props} personalProfile={profile.mcpServerName === ''}
+    {...(profile.url === '' ? {} : { initialAddress: profile.url })} />
   if (state.phase === 'failed') return <div className={css.failure} role="alert">
     <div>{t('profiles.loadFailed')}</div>
     <Button size="sm" variant="outline" onClick={() => { void profiles?.reload() }}>{t('retry')}</Button>
@@ -111,6 +113,8 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
   const initialUrl = useRef(params?.previewId === undefined && params?.responsiveOpenId === undefined
     ? params?.url ?? props.initialAddress : undefined)
   const profileId = params?.profileId
+  const incognito = params?.incognito === true && profiles !== undefined
+  const privateBrowsing = incognito || props.personalProfile === true
   const viewportId = useId()
   const [mountEpoch, setMountEpoch] = useState(0)
   const [takeoverFailed, setTakeoverFailed] = useState(false)
@@ -134,6 +138,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
   const [draft, setDraft] = useBrowserDraft(target?.url ?? initialUrl.current, state?.addressRevision ?? 0)
   /** A link opened from a saved-profile page stays in that account's own tab. */
   const openUrl = (url: string): void => {
+    if (incognito) { loadUrl(tab.id, url); return }
     tab.actions.openTab('browser', {
       params: profileId === undefined ? { url } : { url, profileId },
       revealIfOpened: false,
@@ -144,12 +149,12 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
     const hide = mount({
       tabId: tab.id, sessionId: props.sessionId, openRequestId: params?.openRequestId, signal: tab.signal, viewportId,
       applicationOrigin: window.location.origin,
-      initial: initial.current, initialUrl: initialUrl.current, profileId,
+      initial: initial.current, initialUrl: initialUrl.current, profileId, incognito, personalProfile: props.personalProfile,
       openTab: openUrl,
     })
     setMountEpoch(value => value + 1)
     return hide
-  }, [mount, tab.id, tab.signal, tab.actions, viewportId, props.actions, profileId])
+  }, [mount, tab.id, tab.signal, tab.actions, viewportId, props.actions, profileId, incognito, props.personalProfile])
 
   useLayoutEffect(() => {
     setVisible(tab.id, tab.visible)
@@ -179,7 +184,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
   useLayoutEffect(() => tab.actions.bindCommands({ refresh: () => { if (!feedbackOpen) reload(tab.id) },
     ...(findUrl === undefined ? {} : { find: openFind }) }),
   [tab.actions, tab.id, reload, feedbackOpen, findUrl, openFind])
-  const zoom = tab.visible && !humanAccessBlocked && frame.humanControl === true && frame.address === 'observed'
+  const zoom = !privateBrowsing && tab.visible && !humanAccessBlocked && frame.humanControl === true && frame.address === 'observed'
     && !frame.loading && error === undefined && frame.zoomFactor !== undefined
     ? { factor: frame.zoomFactor, set: (factor: number) => props.setZoom(tab.id, factor) } : undefined
   const recordingPageKey = frame.recordingSupported === true && !frame.loading ? visiblePageKey : undefined
@@ -225,7 +230,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
   const untrustedCertificate = error?.code === -202
   const canStop = props.addFeedback !== undefined && frame.loading
   const refreshLabel = t(canStop ? 'load.stop' : 'reload')
-  const responsivePreview = !props.responsiveAvailable || profileId !== undefined || params?.previewId !== undefined
+  const responsivePreview = privateBrowsing || !props.responsiveAvailable || profileId !== undefined || params?.previewId !== undefined
     || frame.address !== 'observed' || target === undefined || error !== undefined ? undefined : (): void => {
       const preview = openResponsiveTabParams(target.url, window.location.origin)
       if (preview !== undefined) tab.actions.openTab('browser', { params: preview, revealIfOpened: false })
@@ -234,7 +239,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
   const submit = (event: FormEvent): void => {
     event.preventDefault()
     if (humanAccessBlocked) return
-    const destination = props.addFeedback !== undefined && profileId === undefined
+    const destination = props.addFeedback !== undefined && (profileId === undefined || props.personalProfile === true)
       ? browserAddressSubmission(draft, readBrowserDefaults().searchEngine) : draft
     loadUrl(tab.id, destination)
   }
@@ -256,7 +261,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
           </Tooltip>
           <div className={css.addressBox}>
             <BrowserAddressSuggestions value={draft}
-              recent={tab.visible && profileId === undefined ? state?.recentNavigations ?? [] : []}
+              recent={tab.visible && profileId === undefined && !incognito ? state?.recentNavigations ?? [] : []}
               label={t('address.placeholder')} suggestionsLabel={t('address.suggestions')}
               inputClassName={[css.address, unknown ? css.addressUnknown : ''].filter(Boolean).join(' ')}
               disabled={humanAccessBlocked} onChange={setDraft}
@@ -278,11 +283,14 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
           ><SandboxPolicyIcon sandboxed={sandboxed} /></button>}
           {profiles !== undefined && renderSlot('sidebar.right.pane.tab.browser.profiles', {
             profileId,
+            openIncognito: () => { tab.actions.openTab('browser', { params: { incognito: true }, revealIfOpened: false }) },
             openProfile: (profile: DesktopWebsiteProfile) => {
-              tab.actions.openTab('browser', { params: { url: profile.url, profileId: profile.id }, revealIfOpened: false })
+              const params = profile.url === '' ? { profileId: profile.id } : { url: profile.url, profileId: profile.id }
+              tab.actions.openTab('browser', { params, revealIfOpened: false })
             },
           })}
-          <BrowserControl humanControl={frame.humanControl} control={human => props.control(tab.id, human)} disabled={feedbackOpen} t={t} />
+          {!privateBrowsing && <BrowserControl humanControl={frame.humanControl}
+            control={human => props.control(tab.id, human)} disabled={feedbackOpen} t={t} />}
           {frame.viewportLayout !== undefined && <Tooltip label={t('page.viewport.controls')} side="bottom">
             <button type="button" className={css.tool} aria-label={t('page.viewport.controls')}
               aria-pressed={sizing !== undefined} disabled={viewport === undefined}
@@ -292,17 +300,21 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
                 setViewportControlsOpen(sizing === undefined)
               }}><IconPhoneOutlineRegular size={14} /></button>
           </Tooltip>}
-          {props.addFeedback !== undefined && target !== undefined && <button type="button" className={css.tool} ref={annotationTrigger}
+          {!privateBrowsing && props.addFeedback !== undefined && target !== undefined && <button
+            type="button" className={css.tool} ref={annotationTrigger}
             aria-label={t('annotation.title')} title={t('annotation.title')} aria-pressed={feedbackOpen}
             onClick={() => { setFeedbackOpen(true) }}><BrowserAnnotationIcon tool="select" /></button>}
           {profileId !== undefined && profiles !== undefined && <details className={css.accountMenu}>
             <summary className={css.tool} aria-label={t('profiles.manage')} title={t('profiles.manage')}><IconSettingsOutlineRegular /></summary>
             <div className={css.accountPopover}><BrowserProfileBar profileId={profileId} profiles={profiles}
-              onUrlChanged={(url) => { tab.actions.openTab('browser', { params: { url, profileId }, replaceTab: true, revealIfOpened: false }) }}
+              onUrlChanged={(url) => {
+                const params = url === '' ? { profileId } : { url, profileId }
+                tab.actions.openTab('browser', { params, replaceTab: true, revealIfOpened: false })
+              }}
               useWebsiteProfiles={useWebsiteProfiles}
               t={t} /></div>
           </details>}
-          {props.addFeedback !== undefined && <BrowserPageActions visible={tab.visible} disabled={humanAccessBlocked}
+          {!privateBrowsing && props.addFeedback !== undefined && <BrowserPageActions visible={tab.visible} disabled={humanAccessBlocked}
             hasPage={frame.address === 'observed' && !frame.loading && error === undefined}
             find={findAvailable ? openFind : undefined}
             responsivePreview={responsivePreview}

@@ -59,7 +59,7 @@ export function BrowserProfileBar({ profileId, profiles, useWebsiteProfiles, t, 
       <div className={css.profileActions}>
         {!clearing && <Button size="sm" variant="outline" disabled={blocked}
           onClick={() => { setUrl(profile.url); setUrlIssue(undefined); setEditingUrl(true) }}>{t('profiles.url.edit')}</Button>}
-        {!clearing && <Button size="sm" variant="outline" disabled={blocked}
+        {!clearing && profile.mcpServerName !== '' && <Button size="sm" variant="outline" disabled={blocked}
           onClick={() => { setEditingLogin(true) }}>{t(profile.hasSavedLogin ? 'profiles.login.saved' : 'profiles.login.save')}</Button>}
         {!clearing && <Button size="sm" variant="outline" disabled={blocked}
           title={t('profiles.signOut.title')} onClick={() => { void profiles.signOut(profile.id) }}>{t('profiles.signOut')}</Button>}

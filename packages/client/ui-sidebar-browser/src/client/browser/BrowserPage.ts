@@ -16,6 +16,8 @@ export interface BrowserPageOptions {
    * and never reports its navigation for storage.
    */
   readonly profileId: DesktopWebsiteProfileId | undefined
+  readonly personalProfile?: boolean | undefined
+  readonly incognito?: boolean | undefined
   readonly persist: (state: BrowserTabState) => void
   readonly openRequested: (url: string) => void
 }

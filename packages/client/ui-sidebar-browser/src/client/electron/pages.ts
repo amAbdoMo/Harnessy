@@ -21,7 +21,7 @@ export function createElectronPage(options: BrowserPageOptions, bridge: DesktopB
     mounted: () => { frame.attach() },
     unmounted: () => { frame.detach() },
   })
-  const pageRequests = options.profileId === undefined || options.sessionId !== undefined
+  const pageRequests = options.profileId === undefined || options.sessionId !== undefined || options.personalProfile === true
     ? undefined : requests?.createPage(options.profileId)
   const frame = new ElectronWebViewImpl(options, bridge, workspace, presentation, pageRequests, defaults)
   return { frame, presentation, ...(pageRequests === undefined ? {} : { requests: pageRequests }) }

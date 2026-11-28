@@ -34,6 +34,8 @@ export interface BrowserControllerOptions {
   readonly applicationOrigin: string
   readonly initial: BrowserTabState | undefined
   readonly profileId: DesktopWebsiteProfileId | undefined
+  readonly personalProfile?: boolean | undefined
+  readonly incognito?: boolean | undefined
   /** Live Main-projected inventory; absent carriers cannot authorize saved-account commands. */
   readonly websiteProfiles?: (() => WebsiteProfilesState) | undefined
   readonly actions: BoundActions<BrowserStore>
@@ -59,14 +61,16 @@ export class BrowserController implements HostObservable<BrowserControllerState>
     // A saved-profile page carries no restorable address: every observed URL and
     // title stays out of storage, because a signed-in page's address can hold a
     // one-time token. Its first page comes from the tab's own open parameters.
-    this.checkpoint = options.profileId === undefined ? options.initial : undefined
+    const remember = options.profileId === undefined && options.incognito !== true
+    this.checkpoint = remember ? options.initial : undefined
     const checkpoint = this.checkpoint
     this.page = options.createPage({
       initial: checkpoint,
       sessionId: options.sessionId, openRequestId: options.openRequestId,
       profileId: options.profileId,
+      personalProfile: options.personalProfile, incognito: options.incognito,
       persist: (state) => {
-        if (this.disposed || options.profileId !== undefined) return
+        if (this.disposed || !remember) return
         this.checkpoint = state
         this.actions.replace(options.tabId, state)
       },
@@ -85,7 +89,7 @@ export class BrowserController implements HostObservable<BrowserControllerState>
       const frame = this.page.frame.getSnapshot()
       const changed = frame.target?.url !== current.frame.target?.url
       const target = frame.target
-      const committed = this.options.profileId === undefined && frame.error === undefined && frame.address === 'observed'
+      const committed = remember && frame.error === undefined && frame.address === 'observed'
         && (current.frame.address !== 'observed' || changed)
       const recentNavigations = committed && target !== undefined
         ? rememberBrowserAddress(current.recentNavigations, target) : current.recentNavigations
@@ -342,6 +346,8 @@ export interface BrowserMountRequest {
   readonly initialUrl: string | undefined
   /** Saved website/account opened in this tab, from the tab's own open parameters. */
   readonly profileId: DesktopWebsiteProfileId | undefined
+  readonly personalProfile?: boolean | undefined
+  readonly incognito?: boolean | undefined
   readonly openTab: (url: string) => void
 }
 

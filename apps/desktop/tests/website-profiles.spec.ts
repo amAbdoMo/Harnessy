@@ -96,7 +96,7 @@ function heldCleanup() {
 type UnusableFile = readonly [scenario: string, content: string, failure: string | ErrorConstructor]
 
 const unusableFiles: readonly UnusableFile[] = [
-  ['a future version', JSON.stringify({ version: 3, profiles: [] }),
+  ['a future version', JSON.stringify({ version: 4, profiles: [] }),
     'Website profile file has an unsupported version or profile list'],
   ['a malformed document', '{"version":1,"profiles":[}', SyntaxError],
   ['an unknown profile field', JSON.stringify({ version: 1, profiles: [{ ...LEGACY_STORED_PORTAL, cookies: 'session=1' }] }),
@@ -106,6 +106,24 @@ const unusableFiles: readonly UnusableFile[] = [
 ]
 
 describe('desktop website profiles', () => {
+  it('reopens a personal profile alongside an MCP-linked profile and keeps Host enrollment scoped', async () => {
+    const filename = await metadataPath()
+    await writeFile(filename, JSON.stringify({ version: 2, profiles: [STORED_PORTAL] }))
+    const pairing = { inspect: vi.fn(PAIRING.inspect), confirm: vi.fn(PAIRING.confirm), enroll: vi.fn(PAIRING.enroll) }
+    const profiles = new DesktopWebsiteProfiles(filename, async () => {}, pairing, async () => {})
+    const personal = await profiles.create({ name: 'Personal', accountLabel: '', url: '', mcpServerName: '', access: 'automatic' })
+    expect(personal).toMatchObject({ mcpServerName: '', url: '', access: 'disabled' })
+    expect(pairing.inspect).not.toHaveBeenCalled()
+    expect(pairing.confirm).not.toHaveBeenCalled()
+    expect(pairing.enroll).not.toHaveBeenCalled()
+    const reopened = new DesktopWebsiteProfiles(filename, async () => {}, pairing, async () => {})
+    expect(await reopened.acquire(personal.id)).toEqual(personal)
+    expect(await reopened.hostInventory()).toMatchObject([{ id: STORED_PORTAL.id, serverName: 'portal', mcpBinding: MCP_BINDING }])
+    await expect(reopened.setControl(personal.id, 'agent')).rejects.toThrow('Browser profile has no MCP connection')
+    await reopened.signOut(personal.id)
+    expect(await reopened.acquire(personal.id)).toMatchObject({ access: 'disabled', control: 'human' })
+  })
+
   it('keeps an unreadable profile document distinct from a save failure', async () => {
     const filename = await metadataPath()
     await writeFile(filename, '{"version":2,"profiles":[}', 'utf8')

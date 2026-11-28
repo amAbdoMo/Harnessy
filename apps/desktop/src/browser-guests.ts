@@ -18,6 +18,7 @@ interface GuestLease {
   readonly owner: WebContents
   readonly partition: string
   readonly profile?: DesktopWebsiteProfileId
+  readonly privateBrowsing?: true
   readonly certificateOrigin?: string
   readonly defaults?: DesktopBrowserDefaults
   attached: boolean
@@ -133,20 +134,23 @@ export class DesktopBrowserGuests {
 
   /**
    * @param owner - authenticated primary renderer. @param profile - approved site/account.
-   * @param address - current Main-validated saved URL; local HTTPS devices get fresh tab-only storage, without copying cookies.
+   * @param address - first URL, or an empty start page. Local HTTPS devices get tab-only storage.
+   * @param privateBrowsing - personal profile whose pages operate outside agent and capture tools.
    * @returns profile-bound reservation; public profiles retain persistent storage.
    */
-  acquireProfile(owner: WebContents, profile: DesktopWebsiteProfileId, address: string): DesktopBrowserReservation {
-    if (!this.allowedNavigation(address)) throw new Error('desktop browser: profile address rejected')
+  acquireProfile(owner: WebContents, profile: DesktopWebsiteProfileId, address: string,
+    privateBrowsing = false): DesktopBrowserReservation {
+    if (address !== '' && !this.allowedNavigation(address)) throw new Error('desktop browser: profile address rejected')
     const certificateOrigin = localBrowserDeviceOrigin(address)
-    if (certificateOrigin !== undefined) return this.acquireLocalDevice(owner, certificateOrigin, profile)
+    if (certificateOrigin !== undefined) return this.acquireIsolated(owner, certificateOrigin, profile, undefined, privateBrowsing)
     const partition = websitePartition(profile)
     if (!this.profilePartitions.has(profile)) {
       this.configureSession(session.fromPartition(partition))
       this.profilePartitions.add(profile)
     }
     const lease = randomUUID() as DesktopBrowserLeaseId
-    this.leases.set(lease, { owner, partition, profile, attached: false, invalidated: false, navigationRevision: 0 })
+    this.leases.set(lease, { owner, partition, profile, attached: false, invalidated: false, navigationRevision: 0,
+      ...(privateBrowsing ? { privateBrowsing: true } : {}) })
     return { lease, partition }
   }
 
@@ -156,9 +160,10 @@ export class DesktopBrowserGuests {
    * @param workspace - workspace identity received over IPC.
    * @param addressHint - optional initial address; local HTTPS devices receive a lease-exclusive Session.
    * @param input - optional renderer-supplied ordinary tab defaults.
+   * @param incognito - true requests a lease-exclusive memory-only Session.
    * @returns opaque lease and the partition approved for it.
    */
-  acquire(owner: WebContents, workspace: unknown, addressHint?: unknown, input?: unknown): DesktopBrowserReservation {
+  acquire(owner: WebContents, workspace: unknown, addressHint?: unknown, input?: unknown, incognito?: unknown): DesktopBrowserReservation {
     if (typeof workspace !== 'string' || workspace.length === 0 || workspace.length > 4096) {
       throw new Error('desktop browser: a workspace storage identity is required')
     }
@@ -166,7 +171,10 @@ export class DesktopBrowserGuests {
       || !this.allowedNavigation(addressHint))) throw new Error('desktop browser: initial address rejected')
     const certificateOrigin = typeof addressHint === 'string' ? localBrowserDeviceOrigin(addressHint) : undefined
     const defaults = parseBrowserDefaults(input)
-    if (certificateOrigin !== undefined) return this.acquireLocalDevice(owner, certificateOrigin, undefined, defaults)
+    if (incognito !== undefined && incognito !== true) throw new Error('Desktop browser privacy mode rejected')
+    if (incognito === true || certificateOrigin !== undefined) {
+      return this.acquireIsolated(owner, certificateOrigin, undefined, defaults, incognito === true)
+    }
     let partition = this.partitions.get(workspace)
     if (partition === undefined) {
       partition = `dsh-sidebar-browser-${randomUUID()}`
@@ -225,11 +233,11 @@ export class DesktopBrowserGuests {
   }
 
   /** @param owner - authenticated application renderer. @param id - exact tab lease.
-   * @returns its live attached guest, including saved-account tabs, without granting agent access.
+   * @returns its live attached guest for preview tooling. Private browsing stays outside this surface.
    */
   inspectBrowser(owner: WebContents, id: DesktopBrowserLeaseId): WebContents | undefined {
     const lease = this.leases.get(id)
-    if (lease === undefined || lease.owner !== owner || !lease.attached || lease.invalidated
+    if (lease === undefined || lease.owner !== owner || lease.privateBrowsing === true || !lease.attached || lease.invalidated
       || lease.release !== undefined || lease.guest === undefined || owner.isDestroyed() || lease.guest.isDestroyed()) return undefined
     return lease.guest
   }
@@ -375,9 +383,14 @@ export class DesktopBrowserGuests {
       reload: () => { guest.reload() },
       stop: () => { guest.stop() },
       reloadIgnoringCache: () => { guest.reloadIgnoringCache() },
-      loadURL: (url) => {
-        if (this.reacquireForAddress(key, lease, url, 'GET')) return Promise.resolve()
-        return guest.loadURL(url)
+      loadURL: async (url) => {
+        if (this.reacquireForAddress(key, lease, url, 'GET')) return
+        try { await guest.loadURL(url) }
+        catch (error) {
+          if (lease.privateBrowsing !== true) throw error
+          if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ERR_ABORTED') return
+          throw new Error('Private browser navigation failed')
+        }
       },
     }, command, url => this.allowedLeaseNavigation(key, lease, url), () => {
       const allowed = !lease.invalidated && lease.release === undefined && lease.guest === guest
@@ -443,7 +456,7 @@ export class DesktopBrowserGuests {
       const failures = outcomes.filter(outcome => outcome.status === 'rejected').map((outcome): unknown => outcome.reason)
       if (failures.length === 1) throw failures[0]
       if (failures.length !== 0) throw new AggregateError(failures, 'Desktop browser guest failed to drain')
-      if (lease.certificateOrigin !== undefined) {
+      if (lease.certificateOrigin !== undefined || (lease.privateBrowsing === true && lease.profile === undefined)) {
         const browserSession = session.fromPartition(lease.partition)
         await this.drainNativeGuests([...this.nativeGuests].filter(native => native.session === browserSession))
         await Promise.all([browserSession.clearStorageData(), browserSession.clearCache(), browserSession.clearAuthCache()])
@@ -583,8 +596,8 @@ export class DesktopBrowserGuests {
       invalidate()
       if (bound !== undefined && bound.lease.release === undefined) {
         const { id, lease } = bound
-        if (lease.certificateOrigin !== undefined) {
-          void this.release(lease.owner, id).catch((_error: unknown) => { /* Failed device cleanup stays joinable. */ })
+        if (lease.certificateOrigin !== undefined || (lease.privateBrowsing === true && lease.profile === undefined)) {
+          void this.release(lease.owner, id).catch((_error: unknown) => { /* Failed isolated storage cleanup stays joinable. */ })
         }
         else {
           void lease.invalidation?.then(() => {
@@ -738,11 +751,12 @@ export class DesktopBrowserGuests {
     return true
   }
 
-  private acquireLocalDevice(owner: WebContents, certificateOrigin: string, profile?: DesktopWebsiteProfileId,
-    defaults?: DesktopBrowserDefaults): DesktopBrowserReservation {
+  private acquireIsolated(owner: WebContents, certificateOrigin: string | undefined, profile?: DesktopWebsiteProfileId,
+    defaults?: DesktopBrowserDefaults, privateBrowsing = false): DesktopBrowserReservation {
     const partition = `dsh-sidebar-local-${randomUUID()}`
     const lease = randomUUID() as DesktopBrowserLeaseId
-    const entry: GuestLease = { owner, partition, certificateOrigin, ...(profile === undefined ? {} : { profile }),
+    const entry: GuestLease = { owner, partition, ...(certificateOrigin === undefined ? {} : { certificateOrigin }),
+      ...(profile === undefined ? {} : { profile }), ...(privateBrowsing ? { privateBrowsing: true } : {}),
       attached: false, invalidated: false, navigationRevision: 0, ...(defaults === undefined ? {} : { defaults }) }
     this.leases.set(lease, entry)
     this.configureSession(session.fromPartition(partition), entry)

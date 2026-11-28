@@ -173,7 +173,7 @@ export type DesktopWebsiteProfileFailureReason = 'invalid-name' | 'invalid-accou
 /** Browsers supported by the native, site-scoped sign-in importer. */
 export type DesktopWebsiteSessionImportSource = 'firefox' | 'zen' | 'helium'
 
-/** User-confirmed website/account association; authentication is entered directly in the page. */
+/** Browser profile fields. Empty MCP name creates a personal profile with an optional landing address. */
 export interface DesktopWebsiteProfileInput {
   readonly name: string
   readonly accountLabel: string
@@ -194,8 +194,9 @@ export interface DesktopWebsiteProfilesBridge {
   create(this: void, input: DesktopWebsiteProfileInput, importFrom?: DesktopWebsiteSessionImportSource): Promise<DesktopWebsiteProfile>
   /** @param profile - saved identity to retain. @param url - new landing address; Main confirms origin changes. */
   setUrl(this: void, profile: DesktopWebsiteProfileId, url: string): Promise<void>
-  /** @param profile - approved profile identity. @returns one persistent guest reservation. */
-  acquire(this: void, profile: DesktopWebsiteProfileId): Promise<DesktopBrowserReservation>
+  /** @param profile - approved profile identity. @param address - initial URL for a personal profile, if known.
+   * @returns one profile guest reservation. */
+  acquire(this: void, profile: DesktopWebsiteProfileId, address?: string): Promise<DesktopBrowserReservation>
   /** @param profile - account being controlled. @param control - user's takeover or explicit resume decision. */
   setControl(this: void, profile: DesktopWebsiteProfileId, control: 'human' | 'agent'): Promise<void>
   /** @param profile - saved account. @param access - remembered website access choice. */
@@ -300,9 +301,10 @@ export interface DesktopBrowserBridge {
    * @param workspace - resolved storage account.
    * @param addressHint - latest pending address; Main alone selects the guest's storage Session.
    * @param defaults - initial zoom and color scheme for an ordinary Browser tab.
+   * @param incognito - use memory-only storage dedicated to the guest.
    * @returns one approved guest reservation.
    */
-  acquire(workspace: string, addressHint?: string, defaults?: DesktopBrowserDefaults): Promise<DesktopBrowserReservation>
+  acquire(workspace: string, addressHint?: string, defaults?: DesktopBrowserDefaults, incognito?: true): Promise<DesktopBrowserReservation>
   /**
    * @param lease - exact native guest.
    * @param command - Human action, including a deferred load.

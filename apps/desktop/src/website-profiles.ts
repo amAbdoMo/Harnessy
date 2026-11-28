@@ -49,7 +49,7 @@ interface StoredProfile extends ProfileFields {
   readonly id: DesktopWebsiteProfileId
   readonly loginConfirmed: boolean
   readonly cleanupPending: boolean
-  readonly mcpBinding: DesktopWebsiteMcpBinding
+  readonly mcpBinding?: DesktopWebsiteMcpBinding
 }
 
 interface ProfileControl {
@@ -90,9 +90,13 @@ function access(input: unknown, defaultAsk = true): DesktopWebsiteAccess {
 function pairingFields(input: Record<string, unknown>): ProfileFields {
   const name = label(input.name, 'name', true)
   const accountLabel = label(input.accountLabel, 'account label', false)
-  if (typeof input.mcpServerName !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(input.mcpServerName)) {
-    throw new WebsiteProfileError('invalid-mcp-name', 'Website profile requires an existing MCP server name')
+  const server = input.mcpServerName === undefined ? '' : input.mcpServerName
+  if (typeof server !== 'string' || (server !== '' && !/^[A-Za-z0-9_-]{1,32}$/.test(server))) {
+    throw new WebsiteProfileError('invalid-mcp-name', 'Website profile MCP server name is invalid')
   }
+  const requestedAccess = access(input.access)
+  const fields = { name, accountLabel, mcpServerName: server, access: server === '' ? 'disabled' as const : requestedAccess }
+  if (input.url === '' && server === '') return { ...fields, url: '' }
   if (typeof input.url !== 'string' || input.url.length > 2048 || !URL.canParse(input.url)) {
     throw new WebsiteProfileError('invalid-url', 'Website profile requires an HTTP(S) website address')
   }
@@ -100,7 +104,7 @@ function pairingFields(input: Record<string, unknown>): ProfileFields {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
     throw new WebsiteProfileError('unsafe-url', 'Website profile address cannot contain credentials, query parameters or fragments')
   }
-  return { name, accountLabel, url: url.href, mcpServerName: input.mcpServerName, access: access(input.access) }
+  return { ...fields, url: url.href }
 }
 
 /** @param input - untrusted IPC or file identity. @returns a validated main-issued profile ID. */
@@ -109,27 +113,31 @@ export function parseWebsiteProfileId(input: unknown): DesktopWebsiteProfileId {
   return input as DesktopWebsiteProfileId
 }
 
-function storedProfile(input: unknown, version: 1 | 2): StoredProfile {
+function storedProfile(input: unknown, version: 1 | 2 | 3): StoredProfile {
   const fields = record(input, version === 1 ? V1_STORED_KEYS : V2_STORED_KEYS)
   if (typeof fields.loginConfirmed !== 'boolean') throw new Error('Website profile login confirmation is invalid')
   if (typeof fields.cleanupPending !== 'boolean') throw new Error('Website profile cleanup state is invalid')
+  const parsed = { ...pairingFields(version === 1 ? { ...fields, access: 'ask' } : fields), id: parseWebsiteProfileId(fields.id),
+    loginConfirmed: fields.loginConfirmed, cleanupPending: fields.cleanupPending }
+  if (version === 3 && fields.mcpServerName === '' && fields.mcpBinding === undefined
+    && fields.access === 'disabled' && !fields.loginConfirmed) return parsed
+  if (parsed.mcpServerName === '') throw new Error('Website MCP endpoint binding is invalid')
   const binding = record(fields.mcpBinding, ['identity', 'endpoint'])
   if (typeof binding.identity !== 'string' || !/^[0-9a-f]{64}$/.test(binding.identity)
     || typeof binding.endpoint !== 'string' || binding.endpoint.length === 0 || binding.endpoint.length > 2048
     || /[\x00-\x1f\x7f]/.test(binding.endpoint)) throw new Error('Website MCP endpoint binding is invalid')
-  return { ...pairingFields(version === 1 ? { ...fields, access: 'ask' } : fields), id: parseWebsiteProfileId(fields.id),
-    loginConfirmed: fields.loginConfirmed, cleanupPending: fields.cleanupPending,
-    mcpBinding: { identity: binding.identity, endpoint: binding.endpoint } }
+  return { ...parsed, mcpBinding: { identity: binding.identity, endpoint: binding.endpoint } }
 }
 
 function storedProfiles(text: string): StoredProfile[] {
   if (Buffer.byteLength(text) > MAX_FILE_BYTES) throw new Error('Website profile file exceeds its size limit')
   const document = record(JSON.parse(text), ['version', 'profiles'])
-  if ((document.version !== 1 && document.version !== 2)
+  const { version } = document
+  if ((version !== 1 && version !== 2 && version !== 3)
     || !Array.isArray(document.profiles) || document.profiles.length > MAX_PROFILES) {
     throw new Error('Website profile file has an unsupported version or profile list')
   }
-  const profiles = document.profiles.map(profile => storedProfile(profile, document.version as 1 | 2))
+  const profiles = document.profiles.map(profile => storedProfile(profile, version))
   if (new Set(profiles.map(profile => profile.id)).size !== profiles.length) throw new Error('Website profile identities are duplicated')
   return profiles
 }
@@ -167,17 +175,17 @@ export class DesktopWebsiteProfiles {
   /** @returns the complete non-secret pairing inventory for this captured Host; no website permission is restored. */
   async hostInventory(): Promise<readonly DesktopWebsiteHostProfile[]> {
     await this.load()
-    return this.profiles.map(profile => this.hostProfile(profile))
+    return this.hostProfiles(this.profiles)
   }
 
-  private hostProfile(profile: StoredProfile): DesktopWebsiteHostProfile {
-    return { id: profile.id, name: profile.name, accountLabel: profile.accountLabel, url: profile.url,
-      serverName: profile.mcpServerName, mcpBinding: { ...profile.mcpBinding }, access: profile.access }
+  private hostProfiles(profiles: readonly StoredProfile[]): DesktopWebsiteHostProfile[] {
+    return profiles.flatMap(({ mcpBinding, id, name, accountLabel, url, mcpServerName, access }) => mcpBinding === undefined ? []
+      : [{ id, name, accountLabel, url, serverName: mcpServerName, mcpBinding: { ...mcpBinding }, access }])
   }
 
   /** @param id - loaded association. @returns saved non-secret endpoint binding; it is not proof of current MCP connectivity. */
   binding(id: DesktopWebsiteProfileId): DesktopWebsiteMcpBinding {
-    return { ...this.requireProfile(id).mcpBinding }
+    return { ...this.bindingForProfile(this.requireProfile(id)) }
   }
 
   /**
@@ -191,17 +199,22 @@ export class DesktopWebsiteProfiles {
   ): Promise<DesktopWebsiteProfile> {
     const resolved = pairingFields(record(input, INPUT_KEYS))
     const fields: ProfileFields = seedSession === undefined ? resolved : { ...resolved, access: 'disabled' }
+    if (seedSession !== undefined && fields.url === '') {
+      throw new WebsiteProfileError('session-import-site', 'Sign-in import requires a secure website')
+    }
     return this.serial(async () => {
       await this.load()
       if (this.profiles.length >= MAX_PROFILES) throw new WebsiteProfileError('profile-limit', 'Website profile limit reached')
-      const mcpBinding = await this.pairing.inspect(fields.mcpServerName)
-      await this.pairing.confirm(fields, mcpBinding)
+      const mcpBinding = fields.mcpServerName === '' ? undefined : await this.pairing.inspect(fields.mcpServerName)
+      if (mcpBinding !== undefined) await this.pairing.confirm(fields, mcpBinding)
       const profile: StoredProfile = { ...fields, id: randomUUID() as DesktopWebsiteProfileId,
-        loginConfirmed: false, cleanupPending: false, mcpBinding }
+        loginConfirmed: false, cleanupPending: false, ...(mcpBinding === undefined ? {} : { mcpBinding }) }
       const cleanup = await seedSession?.(profile.id, new URL(profile.url))
       try {
-        await this.verifyPairing(profile)
-        await this.pairing.enroll([...this.profiles, profile].map(pairing => this.hostProfile(pairing)))
+        if (mcpBinding !== undefined) {
+          await this.verifyPairing(profile)
+          await this.pairing.enroll(this.hostProfiles([...this.profiles, profile]))
+        }
         await this.save([...this.profiles, profile])
       } catch (error) {
         await cleanup?.()
@@ -238,8 +251,10 @@ export class DesktopWebsiteProfiles {
     state.control = 'human'
     this.notify()
     try {
-      if (new URL(fields.url).origin !== new URL(profile.url).origin) await this.pairing.confirm(fields, profile.mcpBinding)
-      await this.drainAccount({ profile: id, url: profile.url, mcpServerName: profile.mcpServerName, mcpBinding: profile.mcpBinding })
+      if (profile.mcpBinding !== undefined && new URL(fields.url).origin !== new URL(profile.url).origin) {
+        await this.pairing.confirm(fields, profile.mcpBinding)
+      }
+      await this.drainProfileAccount(profile)
       await this.serial(async () => {
         await this.save(this.profiles.map(candidate => candidate.id === id
           ? { ...candidate, url: fields.url, loginConfirmed: false } : candidate))
@@ -266,7 +281,8 @@ export class DesktopWebsiteProfiles {
     if (requested !== 'human' && requested !== 'agent') throw new Error('Website control must be human or agent')
     await this.load()
     const id = parseWebsiteProfileId(input)
-    this.requireProfile(id)
+    const profile = this.requireProfile(id)
+    if (requested === 'agent') this.bindingForProfile(profile)
     const state = this.requireEditable(id)
     state.epoch++
     state.control = 'human'
@@ -295,7 +311,7 @@ export class DesktopWebsiteProfiles {
     if (credentials === undefined) return Promise.reject(new Error('Protected website credential storage is unavailable'))
     return this.serial(async () => {
       await this.load()
-      this.requireProfile(id)
+      this.binding(id)
       this.requireEditable(id)
       await credentials.save(id, login)
       this.savedLogins.add(id)
@@ -314,7 +330,7 @@ export class DesktopWebsiteProfiles {
     if (credentials === undefined) return Promise.reject(new Error('Protected website credential storage is unavailable'))
     return this.serial(async () => {
       await this.load()
-      this.requireProfile(id)
+      this.binding(id)
       this.requireEditable(id)
       await credentials.remove(id)
       this.savedLogins.delete(id)
@@ -332,6 +348,7 @@ export class DesktopWebsiteProfiles {
     await this.load()
     const profile = this.requireProfile(id)
     if (profile.access === next) return
+    if (profile.mcpBinding === undefined) throw new Error('Browser profile has no MCP connection')
     const state = this.requireEditable(id)
     if (this.changingAccess.has(id)) throw new Error('Website profile access change is already in progress')
     this.changingAccess.add(id)
@@ -340,8 +357,7 @@ export class DesktopWebsiteProfiles {
     this.notify()
     let draining: Promise<void>
     try {
-      draining = this.drainAccount({ profile: id, url: profile.url, mcpServerName: profile.mcpServerName,
-        mcpBinding: profile.mcpBinding })
+      draining = this.drainProfileAccount(profile)
     } catch (error) {
       draining = Promise.reject(error instanceof Error ? error : new Error('Website account revocation failed', { cause: error }))
     }
@@ -397,8 +413,7 @@ export class DesktopWebsiteProfiles {
     state.control = 'clearing'
     let draining: Promise<void>
     try {
-      draining = this.drainAccount({ profile: id, url: profile.url, mcpServerName: profile.mcpServerName,
-        mcpBinding: profile.mcpBinding })
+      draining = this.drainProfileAccount(profile)
     } catch (error) {
       draining = Promise.reject(error instanceof Error ? error : new Error('Website account revocation failed', { cause: error }))
     }
@@ -408,7 +423,8 @@ export class DesktopWebsiteProfiles {
       await this.serial(async () => {
         // Persist the cleanup fence before deleting authentication; persistence failure still joins physical work.
         const outcomes = await Promise.allSettled([draining, this.save(this.profiles.map(candidate =>
-          candidate.id === id ? { ...candidate, access: 'ask', loginConfirmed: false, cleanupPending: true } : candidate))])
+          candidate.id === id ? { ...candidate, access: candidate.mcpBinding === undefined ? 'disabled' : 'ask',
+            loginConfirmed: false, cleanupPending: true } : candidate))])
         const failures = outcomes.filter(outcome => outcome.status === 'rejected').map((outcome): unknown => outcome.reason)
         if (failures.length === 1) throw failures[0]
         if (failures.length > 1) throw new AggregateError(failures, 'Website account cleanup failed')
@@ -478,20 +494,45 @@ export class DesktopWebsiteProfiles {
   private requireEditable(id: DesktopWebsiteProfileId): ProfileControl {
     const state = this.requireControl(id)
     if (this.changingAccess.has(id)) throw new Error('Website profile access change is in progress')
-    const keys = new Set(websiteAccountKeys(this.requireProfile(id)))
+    const own = this.requireProfile(id)
+    const ownAccount = this.profileAccount(own)
+    if (ownAccount === undefined) {
+      if (state.control === 'clearing' || state.control === 'cleanup-failed') {
+        throw new Error('Website profile data must be cleared successfully before it can be used')
+      }
+      return state
+    }
+    const keys = new Set(websiteAccountKeys(ownAccount))
     if (this.profiles.some((profile) => {
       const control = this.requireControl(profile.id).control
+      const account = this.profileAccount(profile)
       return (control === 'clearing' || control === 'cleanup-failed')
-        && websiteAccountKeys(profile).some(key => keys.has(key))
+        && account !== undefined && websiteAccountKeys(account).some(key => keys.has(key))
     })) throw new Error('Website profile data must be cleared successfully before it can be used')
     return state
   }
 
   private async verifyPairing(profile: StoredProfile): Promise<void> {
+    const binding = this.bindingForProfile(profile)
     const current = await this.pairing.inspect(profile.mcpServerName)
-    if (current.identity !== profile.mcpBinding.identity) {
+    if (current.identity !== binding.identity) {
       throw new WebsiteProfileError('pairing-changed', 'Website MCP endpoint or project changed; clear and pair the account again')
     }
+  }
+
+  private bindingForProfile(profile: StoredProfile): DesktopWebsiteMcpBinding {
+    if (profile.mcpBinding === undefined) throw new Error('Browser profile has no MCP connection')
+    return profile.mcpBinding
+  }
+
+  private profileAccount(profile: StoredProfile): DesktopWebsiteAccount | undefined {
+    const { id, url, mcpServerName, mcpBinding } = profile
+    return mcpBinding === undefined ? undefined : { profile: id, url, mcpServerName, mcpBinding }
+  }
+
+  private drainProfileAccount(profile: StoredProfile): Promise<void> {
+    const account = this.profileAccount(profile)
+    return account === undefined ? Promise.resolve() : this.drainAccount(account)
   }
 
   private view(profile: StoredProfile): DesktopWebsiteProfile {
@@ -500,7 +541,8 @@ export class DesktopWebsiteProfiles {
   }
 
   private async save(profiles: readonly StoredProfile[]): Promise<void> {
-    const text = `${JSON.stringify({ version: 2, profiles }, null, 2)}\n`
+    const version = profiles.some(profile => profile.mcpBinding === undefined) ? 3 : 2
+    const text = `${JSON.stringify({ version, profiles }, null, 2)}\n`
     if (Buffer.byteLength(text, 'utf8') > MAX_FILE_BYTES) throw new Error('Website profile file exceeds its size limit')
     try { await writeFileAtomic(this.filename, text, { mode: 0o600, dirMode: 0o700 }) }
     catch (error) { throw new WebsiteProfileError('save-failed', 'Could not save website profile', { cause: error }) }

@@ -92,7 +92,7 @@ export class DesktopWebsiteAuthority {
   /** @param rows - saved registry. @returns transient account reservation status, never persisted or used to grant page access. */
   projectProfiles(rows: readonly DesktopWebsiteProfile[]): readonly DesktopWebsiteProfile[] {
     return rows.map((profile) => {
-      if (profile.control !== 'human') return profile
+      if (profile.control !== 'human' || profile.mcpServerName === '') return profile
       const reserved = this.requests.isAccountReserved({ profile: profile.id, url: profile.url,
         mcpServerName: profile.mcpServerName, mcpBinding: this.dependencies.profiles.binding(profile.id) })
       return reserved ? { ...profile, control: 'agent' } : profile
@@ -110,6 +110,7 @@ export class DesktopWebsiteAuthority {
     if (native === undefined) return false
     try {
       const profile = this.dependencies.profiles.assertAvailable(native.profile)
+      if (profile.mcpServerName === '') return true
       const mcpBinding = this.dependencies.profiles.binding(native.profile)
       return this.requests.allowsNativeNavigation(owner, lease, address, {
         profile: profile.id, url: profile.url, mcpServerName: profile.mcpServerName, mcpBinding,

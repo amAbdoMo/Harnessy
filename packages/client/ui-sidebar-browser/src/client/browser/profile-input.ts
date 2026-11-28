@@ -25,14 +25,18 @@ export function resolveWebsiteProfileInput(input: DesktopWebsiteProfileInput):
   if (accountLabel.length > 120 || /[\x00-\x1f\x7f]/u.test(input.accountLabel)) {
     return { ok: false, issue: { field: 'accountLabel', reason: 'invalid-account-label' } }
   }
+  if (mcpServerName === '' && input.url.trim() === '') {
+    return { ok: true, value: { name, accountLabel, url: '', mcpServerName, access: 'disabled' } }
+  }
   const parsed = parseBrowserAddress(input.url)
   if (!parsed.ok || parsed.target.url.length > 2048) {
     return { ok: false, issue: { field: 'url', reason: !parsed.ok && parsed.reason === 'credentials' ? 'unsafe-url' : 'invalid-url' } }
   }
   const address = new URL(parsed.target.url)
   if (address.search !== '' || address.hash !== '') return { ok: false, issue: { field: 'url', reason: 'unsafe-url' } }
-  if (!/^[A-Za-z0-9_-]{1,32}$/u.test(mcpServerName)) {
+  if (mcpServerName !== '' && !/^[A-Za-z0-9_-]{1,32}$/u.test(mcpServerName)) {
     return { ok: false, issue: { field: 'mcpServerName', reason: 'invalid-mcp-name' } }
   }
-  return { ok: true, value: { ...input, name, accountLabel, url: address.href, mcpServerName } }
+  return { ok: true, value: { ...input, name, accountLabel, url: address.href, mcpServerName,
+    ...(mcpServerName === '' ? { access: 'disabled' } : {}) } }
 }

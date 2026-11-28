@@ -122,7 +122,8 @@ function mountBrowser(navigation?: BrowserTabParams,
       actions: store.actions,
       profiles: options.profiles,
       addFeedback: options.addFeedback,
-      renderSlot: ((name: string, owner: BrowserResponsiveOwner | Pick<BrowserProfilePickerProps, 'profileId' | 'openProfile'>) => {
+      renderSlot: ((name: string,
+        owner: BrowserResponsiveOwner | Pick<BrowserProfilePickerProps, 'profileId' | 'openProfile' | 'openIncognito'>) => {
         if (name === 'sidebar.right.pane.tab.browser.responsive') {
           const responsiveOwner = owner as BrowserResponsiveOwner
           return <output aria-label="Responsive owner">{JSON.stringify({ mode: responsiveOwner.mode,
@@ -664,13 +665,8 @@ describe('BrowserBody saved profiles', () => {
 
     fireEvent.change(mounted.view.getByLabelText(zh['profiles.create.name']), { target: { value: ' New account ' } })
     fireEvent.change(mounted.view.getByLabelText(zh['profiles.create.url']), { target: { value: 'new.example' } })
-    fireEvent.click(mounted.view.getByRole('button', { name: zh['profiles.create.action'] }))
-    expect(create).not.toHaveBeenCalled()
-    fireEvent.keyDown(mounted.view.getByLabelText(zh['profiles.create.url']), { key: 'Enter' })
-    expect(create).not.toHaveBeenCalled()
-
     const server = mounted.view.getByRole('combobox', { name: zh['profiles.create.mcp'] })
-    await waitFor(() => { expect(server).toHaveProperty('disabled', false) })
+    await mounted.view.findByText(zh['profiles.create.mcpHint'])
     fireEvent.click(server)
     const offline = mounted.view.getByRole('option', { name: /Offline server/u })
     expect(offline.getAttribute('aria-disabled')).toBe('true')
@@ -700,11 +696,11 @@ describe('BrowserBody saved profiles', () => {
     fireEvent.click(review)
     expect(mounted.view.getByLabelText(zh['profiles.create.name'])).toHaveProperty('value', 'Imported site')
     expect(mounted.view.getByLabelText(zh['profiles.create.url'])).toHaveProperty('value', 'https://work.example/')
-    expect(mounted.view.getByRole('button', { name: zh['profiles.create.action'] })).toHaveProperty('disabled', true)
+    expect(mounted.view.getByRole('button', { name: zh['profiles.create.action'] })).toHaveProperty('disabled', false)
     expect(create).not.toHaveBeenCalled()
 
     const server = mounted.view.getByRole('combobox', { name: zh['profiles.create.mcp'] })
-    await waitFor(() => { expect(server).toHaveProperty('disabled', false) })
+    await mounted.view.findByText(zh['profiles.create.mcpHint'])
     fireEvent.click(server)
     fireEvent.click(mounted.view.getByRole('option', { name: 'WordPress (website)' }))
     fireEvent.click(mounted.view.getByRole('button', { name: zh['profiles.create.action'] }))
@@ -752,10 +748,10 @@ describe('BrowserBody saved profiles', () => {
     fireEvent.change(name, { target: { value: 'WordPress account' } })
     const dialog = within(mounted.view.getByRole('dialog'))
     const server = dialog.getByRole('combobox', { name: zh['profiles.create.mcp'] })
-    expect(server).toHaveProperty('disabled', true)
+    expect(server).toHaveProperty('disabled', false)
     const retry = await dialog.findByRole('button', { name: zh.retry })
     fireEvent.click(retry)
-    await waitFor(() => { expect(server).toHaveProperty('disabled', false) })
+    await dialog.findByText(zh['profiles.create.mcpHint'])
     expect(name).toHaveProperty('value', 'WordPress account')
   })
 
@@ -840,11 +836,9 @@ describe('BrowserBody saved profiles', () => {
     expect(clearing.view.getByRole('menuitem', { name: new RegExp(`^${PROFILE.name}`) })).toHaveProperty('disabled', true)
   })
 
-  it('names a profile the desktop app no longer reports', () => {
-    const mounted = mountProfileTab(profileCommands(), { phase: 'loading' })
+  it('names a profile after loading an inventory that no longer reports it', () => {
+    const mounted = mountProfileTab(profileCommands(), { phase: 'ready' })
     expect(mounted.view.getByText(zh['profiles.missing'])).toBeDefined()
-    fireEvent.click(mounted.view.getByRole('button', { name: zh['profiles.button'] }))
-    expect(mounted.view.getByRole('menuitem', { name: zh['profiles.loading'] })).toHaveProperty('disabled', true)
   })
 
   it('offers a retry when the saved list could not be read', () => {

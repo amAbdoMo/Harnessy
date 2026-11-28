@@ -1656,6 +1656,141 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
     }
   })
 
+  it.skipIf(process.platform !== 'win32')('reuses personal profiles and clears independent incognito sessions',
+    { timeout: 240_000 }, async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-browser-privacy-'))
+      const env = childEnvironment(root)
+      env.DEEPSEEK_API_KEY = 'fixture-key-not-an-external-credential'
+      const model = websiteModelFixture()
+      const marker = 'private-tab-' + randomUUID()
+      const website = createServer((request, response) => {
+        response.setHeader('content-type', 'text/html')
+        if (request.url === '/saved') response.setHeader('set-cookie', 'fixture_auth=personal; Path=/; Max-Age=3600')
+        if (request.url === '/private?' + marker) response.setHeader('set-cookie', 'fixture_auth=incognito; Path=/; Max-Age=3600')
+        response.end('<title>Identity fixture</title><h1>Identity fixture</h1>')
+      })
+      const otherWebsite = createServer((_request, response) => {
+        response.setHeader('content-type', 'text/html')
+        response.end('<title>Second origin</title><h1>Second origin</h1>')
+      })
+      let app: ElectronApplication | undefined
+      let failure: unknown
+      const menu = (page: Page) => page.getByRole('button', { name: 'Saved website profiles', exact: true })
+      const choose = async (page: Page, name: string | RegExp): Promise<void> => {
+        await menu(page).click()
+        await page.getByRole('menuitem', { name }).click()
+      }
+      const entered = async (desktop: ElectronApplication, page: Page, url: string): Promise<number> => {
+        const input = page.getByRole('textbox', { name: 'Enter an HTTP(S) address', exact: true })
+        await input.fill(url)
+        await input.press('Enter')
+        await expect.poll(async () => desktop.evaluate(({ webContents }, id) => webContents.fromId(id)?.getURL(),
+          await activeBrowserGuest(page))).toBe(url)
+        return activeBrowserGuest(page)
+      }
+      const inspect = (desktop: ElectronApplication, id: number) => desktop.evaluate(async ({ webContents }, nativeId) => {
+        const guest = webContents.fromId(nativeId)!
+        return {
+          persistent: guest.session.isPersistent(),
+          cookies: (await guest.session.cookies.get({ name: 'fixture_auth' })).map(cookie => cookie.value),
+          storage: await guest.executeJavaScript("localStorage.getItem('profile-fixture')"),
+        }
+      }, id)
+      const setStorage = (desktop: ElectronApplication, id: number, value: string) =>
+        desktop.evaluate(({ webContents }, { nativeId, text }) =>
+          webContents.fromId(nativeId)!.executeJavaScript(`localStorage.setItem('profile-fixture', ${JSON.stringify(text)})`),
+        { nativeId: id, text: value })
+      try {
+        const origin = await listen(website)
+        const secondOrigin = await listen(otherWebsite)
+        const modelUrl = await listen(model.server)
+        await new DesktopProjectManager(resolveDesktopPaths(env.DSH_HOME, env.DSH_DESKTOP_PROFILE_DIR), { dsh: project }).applyRelease()
+        writeFileSync(join(env.DSH_DESKTOP_PROFILE_DIR!, 'cordis.patch.yml'),
+          '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n'
+        + `- id: llm-deepseek\n  disabled: false\n  config:\n    baseURL: ${modelUrl}\n    thinking: disabled\n`
+        + '- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n    reasoningEffort: off\n')
+        const desktop = await launchBrowserAcceptanceDesktop(env)
+        app = desktop
+        const page = await englishBrowserAcceptancePage(desktop)
+        const composer = page.locator('[data-composer-input][contenteditable="true"]').last()
+        await composer.waitFor({ timeout: 120_000 })
+        await composer.fill('Create a test chat for the browser storage fixture.')
+        await composer.press('Enter')
+        await page.locator('[data-chat-turn]').getByText('Website acceptance', { exact: true }).last().waitFor({ timeout: 60_000 })
+        await page.locator('[data-sidebar-right-expand]').click()
+        await page.locator('[data-sidebar-right-guide-entry="browser"]').click()
+
+        await choose(page, 'New saved profile…')
+        const form = page.getByRole('dialog', { name: 'New saved profile', exact: true })
+        await form.getByRole('textbox', { name: 'Name', exact: true }).fill('Personal fixture')
+        expect(await form.getByRole('combobox', { name: 'MCP server', exact: true }).innerText()).toContain('No MCP server')
+        await form.getByRole('button', { name: 'Create', exact: true }).click()
+        await form.waitFor({ state: 'hidden' })
+        const personal = await entered(desktop, page, `${origin}/saved`)
+        await setStorage(desktop, personal, 'personal data')
+        expect(await entered(desktop, page, `${secondOrigin}/other`)).toBe(personal)
+        await choose(page, /^Personal fixture/u)
+        const reused = await entered(desktop, page, `${origin}/probe`)
+        expect(reused).not.toBe(personal)
+        expect(await inspect(desktop, reused)).toEqual({ persistent: true, cookies: ['personal'], storage: 'personal data' })
+
+        await choose(page, 'New incognito tab')
+        const sidebar = page.locator('[data-rightbar-col]')
+        const privateTab = sidebar.getByRole('tab', { selected: true, name: /^Incognito/u })
+        await privateTab.waitFor()
+        const incognito = await entered(desktop, page, `${origin}/probe`)
+        expect(await inspect(desktop, incognito)).toEqual({ persistent: false, cookies: [], storage: null })
+        expect(await entered(desktop, page, `${origin}/private?${marker}`)).toBe(incognito)
+        await setStorage(desktop, incognito, 'incognito data')
+        expect(await inspect(desktop, incognito)).toEqual({ persistent: false, cookies: ['incognito'], storage: 'incognito data' })
+        const partition = await page.locator('webview[data-sidebar-browser-frame]:visible').getAttribute('partition')
+        if (partition === null) throw new Error('Incognito tab has no storage partition')
+        expect(await page.evaluate(value => Object.values(localStorage).some(text => text.includes(value)), marker)).toBe(false)
+        await privateTab.getByRole('button', { name: 'Close', exact: true }).click()
+        await expect.poll(() => desktop.evaluate(async ({ session }, key) => session.fromPartition(key).cookies.get({ name: 'fixture_auth' }),
+          partition)).toEqual([])
+        await choose(page, 'New incognito tab')
+        const fresh = await entered(desktop, page, `${origin}/probe`)
+        expect(await inspect(desktop, fresh)).toEqual({ persistent: false, cookies: [], storage: null })
+        expect(await page.locator('webview[data-sidebar-browser-frame]:visible').getAttribute('partition')).not.toBe(partition)
+
+        await stopDesktop(desktop, env)
+        app = undefined
+        const restarted = await launchBrowserAcceptanceDesktop(env)
+        app = restarted
+        const restored = await englishBrowserAcceptancePage(restarted)
+        await restored.locator('[data-composer-input][contenteditable="true"]').last().waitFor({ timeout: 120_000 })
+        if (!await menu(restored).isVisible()) {
+          const expand = restored.locator('[data-sidebar-right-expand]')
+          if (await expand.isVisible()) await expand.click()
+          const guide = restored.locator('[data-sidebar-right-guide-entry="browser"]')
+          if (!await guide.isVisible()) {
+            await restored.locator('[data-rightbar-col]').getByRole('button', { name: 'New tab', exact: true }).click()
+          }
+          await guide.click()
+        }
+        await choose(restored, /^Personal fixture/u)
+        const reopened = await entered(restarted, restored, `${origin}/probe`)
+        expect(await inspect(restarted, reopened)).toEqual({ persistent: true, cookies: ['personal'], storage: 'personal data' })
+        expect(model.errors).toEqual([])
+      } catch (error) { failure = error; throw error }
+      finally {
+        model.dispose()
+        const cleanupErrors: unknown[] = []
+        if (app !== undefined) {
+          try { await stopDesktop(app, env) } catch (error) { cleanupErrors.push(error) }
+        }
+        for (const server of [website, otherWebsite, model.server]) {
+          if (server.listening) { try { await closeServer(server) } catch (error) { cleanupErrors.push(error) } }
+        }
+        if (failure === undefined && cleanupErrors.length === 0) await removeOwned(root)
+        else cleanupErrors.push(new Error(`Browser privacy acceptance retained diagnostics: ${root}`))
+        if (cleanupErrors.length > 0) {
+          throw new AggregateError([...(failure === undefined ? [] : [failure]), ...cleanupErrors], 'Browser privacy acceptance failed')
+        }
+      }
+    })
+
   for (const browser of ['Firefox', 'Zen', 'Helium'] as const) {
     const executable = browser === 'Zen' ? process.env.DSH_TEST_ZEN_EXECUTABLE
       : browser === 'Helium' ? process.env.DSH_TEST_HELIUM_EXECUTABLE : firefox.executablePath()

@@ -266,7 +266,7 @@ describe('ui-sidebar-browser apply', () => {
     })
     expect(registered.map(entry => [entry.name, entry.key, entry.locale, entry.component])).toEqual([
       ['sidebar.right.pane.tab', BROWSER_ID, 'sidebarBrowser', BrowserBody],
-      ['sidebar.right.pane.tab.title', BROWSER_ID, undefined, BrowserTitle],
+      ['sidebar.right.pane.tab.title', BROWSER_ID, 'sidebarBrowser', BrowserTitle],
     ])
     expect(registered[0]?.store).toBeDefined()
     expect(registered[0]?.inject).toBeTypeOf('function')

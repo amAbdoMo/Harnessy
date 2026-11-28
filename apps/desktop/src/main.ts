@@ -603,7 +603,8 @@ async function main(): Promise<void> {
   let websiteHost: DesktopHostProcess | undefined
   let previewHost: DesktopHostProcess | undefined
   const browserProjectAccess = new BrowserProjectAccess(join(app.getPath('userData'), 'browser-project-access.json'))
-  const browserPreview = new DesktopBrowserPreview(browserGuests, () => mainWindow?.webContents, () => websiteProfiles.list(),
+  const browserPreview = new DesktopBrowserPreview(browserGuests, () => mainWindow?.webContents,
+    async () => (await websiteProfiles.list()).filter(profile => profile.mcpServerName !== ''),
     project => browserProjectAccess.allows(project))
   const devicePreviews = new DesktopDevicePreviews({ window: () => mainWindow, currentHost: () => previewHost,
     guest: (owner, lease) => browserGuests.inspectPreview(owner, lease),
@@ -1087,9 +1088,9 @@ async function main(): Promise<void> {
     reportFatal(new Error(message), 'web-boot')
   })
 
-  ipcMain.handle(DESKTOP_IPC.browserAcquire, (event, workspace: unknown, addressHint: unknown, defaults: unknown) => {
+  ipcMain.handle(DESKTOP_IPC.browserAcquire, (event, workspace: unknown, addressHint: unknown, defaults: unknown, incognito: unknown) => {
     assertProductSender(event)
-    return browserGuests.acquire(event.sender, workspace, addressHint, defaults)
+    return browserGuests.acquire(event.sender, workspace, addressHint, defaults, incognito)
   })
   ipcMain.handle(DESKTOP_IPC.browserBind, (event, lease: DesktopBrowserLeaseId, sessionId: string | null) => {
     assertProductSender(event)
@@ -1245,12 +1246,15 @@ async function main(): Promise<void> {
       return browserGuests.seedProfileCookies(id, cookies)
     })
   })
-  ipcMain.handle(DESKTOP_IPC.websiteProfilesAcquire, async (event, id: unknown) => {
+  ipcMain.handle(DESKTOP_IPC.websiteProfilesAcquire, async (event, id: unknown, addressHint: unknown) => {
     assertProductSender(event)
     const profile = await websiteProfiles.acquire(id)
     assertProductSender(event)
     websiteProfiles.assertAvailable(profile.id)
-    return browserGuests.acquireProfile(event.sender, profile.id, profile.url)
+    const personal = profile.mcpServerName === ''
+    if (addressHint !== undefined && typeof addressHint !== 'string') throw new Error('Browser profile address hint is invalid')
+    const address = personal ? addressHint ?? profile.url : profile.url
+    return browserGuests.acquireProfile(event.sender, profile.id, address, personal)
   })
   ipcMain.handle(DESKTOP_IPC.websiteProfilesUrl, (event, id: unknown, url: unknown) => {
     assertProductSender(event)

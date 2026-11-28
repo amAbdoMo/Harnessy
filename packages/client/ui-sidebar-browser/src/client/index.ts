@@ -196,6 +196,7 @@ export function apply(ctx: Context): void {
     if (desktop !== undefined) scope.effect(() => scope.sidebarRight.registerCloseHandler(BROWSER_KIND, (sessionId, tab) => {
       const { params } = scope.sidebarRight.tabDomain.occurrence(sessionId, tab).navigation.getSnapshot()
       const browser = params as BrowserTabParams | undefined
+      if (browser?.incognito === true) return
       if (browser?.profileId !== undefined) return { params: { profileId: browser.profileId } }
       if (browser?.previewId !== undefined || browser?.responsiveOpenId !== undefined) return
       const url = controllers.get(sessionId)?.reopenAddress(tab.id) ?? browser?.url
@@ -292,6 +293,6 @@ export function apply(ctx: Context): void {
     }, BrowserProfileNotice)), 'ui-sidebar-browser.profile-notice')
   }
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
-    name: 'sidebar.right.pane.tab.title', key: BROWSER_ID, store,
+    name: 'sidebar.right.pane.tab.title', key: BROWSER_ID, store, locale: namespace,
   }, BrowserTitle)), 'ui-sidebar-browser.title')
 }
