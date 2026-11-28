@@ -1144,6 +1144,18 @@ async function main(): Promise<void> {
     assertProductSender(event)
     return browserPreview.setZoom(event.sender, lease, factor)
   })
+  ipcMain.handle(DESKTOP_IPC.browserSetAppearance, (event, lease: DesktopBrowserLeaseId, appearance: unknown) => {
+    assertProductSender(event)
+    if (process.platform !== 'win32') throw new Error('Browser appearance is unavailable')
+    browserPreview.assertPageSettingsControl(event.sender, lease)
+    return browserGuests.setAppearance(event.sender, lease, appearance)
+  })
+  ipcMain.handle(DESKTOP_IPC.browserClearData, (event, lease: DesktopBrowserLeaseId, kind: unknown) => {
+    assertProductSender(event)
+    if (process.platform !== 'win32') throw new Error('Browser data cleanup is unavailable')
+    browserPreview.assertPageSettingsControl(event.sender, lease)
+    return browserGuests.clearData(event.sender, lease, kind)
+  })
   ipcMain.handle(DESKTOP_IPC.browserOpenDevTools, (event, lease: DesktopBrowserLeaseId) => {
     assertProductSender(event)
     browserPreview.openDevTools(event.sender, lease)

@@ -2,7 +2,7 @@
 import { ipcRenderer } from 'electron'
 import type {
   DesktopBrowserBridge, DesktopBrowserLeaseId, DesktopWebsiteProfilesBridge, DesktopWebsiteRequestsBridge, DesktopWebsiteHostSnapshot,
-  DesktopWebsiteProfileId,
+  DesktopWebsiteProfileId, DesktopBrowserDefaults, BrowserDataKind,
 } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import { DESKTOP_IPC } from './ipc.ts'
 
@@ -81,6 +81,10 @@ export function createDesktopBrowserBridge(): DesktopBrowserBridge {
     openDevTools: lease => ipcRenderer.invoke(DESKTOP_IPC.browserOpenDevTools, lease) as Promise<void>,
     ...(process.platform === 'win32' ? {
       listLocalServers: () => ipcRenderer.invoke(DESKTOP_IPC.browserListLocalServers) as Promise<readonly string[]>,
+      setAppearance: (lease: DesktopBrowserLeaseId, appearance: DesktopBrowserDefaults['appearance']) =>
+        ipcRenderer.invoke(DESKTOP_IPC.browserSetAppearance, lease, appearance) as Promise<void>,
+      clearData: (lease: DesktopBrowserLeaseId, kind: BrowserDataKind) =>
+        ipcRenderer.invoke(DESKTOP_IPC.browserClearData, lease, kind) as Promise<void>,
       setPopout: (lease: DesktopBrowserLeaseId, open: boolean) =>
         ipcRenderer.invoke(DESKTOP_IPC.browserSetPopout, lease, open) as Promise<void>,
       onPopoutChanged: (lease: DesktopBrowserLeaseId, listener: (open: boolean) => void) => {

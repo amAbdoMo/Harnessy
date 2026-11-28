@@ -2,6 +2,7 @@
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { BrowserAnnotationCapture, BrowserPickedElement, BrowserTabStatus, BrowserViewport, DesktopBrowserBridge, DesktopBrowserLeaseId, DesktopBrowserReservation } from '../../types.ts'
 import type { BrowserRecordingDocumentId, BrowserRecordingFrame, BrowserRecordingIndicators } from '../../types.ts'
+import type { BrowserDataKind, DesktopBrowserDefaults } from '../../types.ts'
 import type { ElectronWebviewPresentation, WebviewElement } from './ElectronWebviewPresentation.ts'
 import { emptyBrowserFrame, type BrowserFrame, type BrowserFrameState, type BrowserLoadError, type BrowserRemoteShareControl } from '../browser/BrowserFrame.ts'
 import type { BrowserPageOptions } from '../browser/BrowserPage.ts'
@@ -44,6 +45,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
   private viewport: BrowserViewport | undefined
   private findRequest: number | undefined
   private zoomOverride: number | undefined
+  private appearanceOverride: DesktopBrowserDefaults['appearance'] | undefined
   readonly setViewport?: (viewport: BrowserViewport) => void
   readonly setViewportLayout?: (action: BrowserViewportAction) => void
 
@@ -68,6 +70,8 @@ export class ElectronWebViewImpl implements BrowserFrame {
     this.store = createSnapshotStore({ ...emptyBrowserFrame(),
       ...(this.privateBrowsing ? { humanControl: true } : {}),
       ...(viewportLayout === undefined ? {} : { viewportLayout }),
+      ...(bridge.setAppearance === undefined ? {} : { appearance: defaults?.appearance ?? 'system' }),
+      ...(bridge.clearData === undefined ? {} : { cleanupAvailable: true }),
       ...(ordinaryTools && bridge.captureRecordingFrame !== undefined ? { recordingSupported: true } : {}),
       ...(ordinaryTools && bridge.beginRemoteShare !== undefined && bridge.endRemoteShare !== undefined
         ? { remoteShareSupported: true } : {}),
@@ -164,6 +168,23 @@ export class ElectronWebViewImpl implements BrowserFrame {
       this.zoomOverride = acknowledged
       this.store.set({ ...this.store.getSnapshot(), zoomFactor: acknowledged })
     }
+  }
+
+  /** @param appearance - color scheme for this page. @returns after the guest applies the choice. */
+  setAppearance = async (appearance: DesktopBrowserDefaults['appearance']): Promise<void> => {
+    if (this.bridge.setAppearance === undefined) throw new Error('Browser appearance is unavailable')
+    const lease = this.currentLease()
+    await this.bridge.setAppearance(lease, appearance)
+    if (this.lease === lease) {
+      this.appearanceOverride = appearance
+      this.store.set({ ...this.store.getSnapshot(), appearance })
+    }
+  }
+
+  /** @param kind - targeted browser data. @returns after native cleanup. */
+  clearData = async (kind: BrowserDataKind): Promise<void> => {
+    if (this.bridge.clearData === undefined) throw new Error('Browser cleanup is unavailable')
+    await this.bridge.clearData(this.currentLease(), kind)
   }
 
   /** @returns After native inspector dispatch. */
@@ -487,7 +508,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
     while (!attachmentSignal.aborted) {
       const addressHint = this.pending?.url
       const defaults = this.defaults === undefined ? undefined
-        : { appearance: this.defaults.appearance, zoomFactor: this.zoomOverride ?? this.defaults.zoomFactor }
+        : { appearance: this.appearanceOverride ?? this.defaults.appearance, zoomFactor: this.zoomOverride ?? this.defaults.zoomFactor }
       const reservation = this.options.incognito === true ? await this.bridge.acquire(this.workspaceKey, addressHint, defaults, true)
         : defaults === undefined ? await this.bridge.acquire(this.workspaceKey, addressHint)
           : await this.bridge.acquire(this.workspaceKey, addressHint, defaults)

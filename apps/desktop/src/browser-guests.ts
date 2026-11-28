@@ -21,6 +21,7 @@ interface GuestLease {
   readonly privateBrowsing?: true
   readonly certificateOrigin?: string
   readonly defaults?: DesktopBrowserDefaults
+  appearance?: DesktopBrowserDefaults['appearance']
   attached: boolean
   invalidated: boolean
   navigationRevision: number
@@ -236,10 +237,16 @@ export class DesktopBrowserGuests {
    * @returns its live attached guest for preview tooling. Private browsing stays outside this surface.
    */
   inspectBrowser(owner: WebContents, id: DesktopBrowserLeaseId): WebContents | undefined {
+    return this.attachedGuest(owner, id, false)?.guest
+  }
+
+  private attachedGuest(owner: WebContents, id: DesktopBrowserLeaseId, allowPrivate: boolean):
+    { readonly guest: WebContents; readonly lease: GuestLease } | undefined {
     const lease = this.leases.get(id)
-    if (lease === undefined || lease.owner !== owner || lease.privateBrowsing === true || !lease.attached || lease.invalidated
-      || lease.release !== undefined || lease.guest === undefined || owner.isDestroyed() || lease.guest.isDestroyed()) return undefined
-    return lease.guest
+    if (lease === undefined || lease.owner !== owner || (!allowPrivate && lease.privateBrowsing === true) || !lease.attached
+      || lease.invalidated || lease.release !== undefined || lease.guest === undefined || owner.isDestroyed()
+      || lease.guest.isDestroyed()) return undefined
+    return { guest: lease.guest, lease }
   }
 
   /**
@@ -256,6 +263,46 @@ export class DesktopBrowserGuests {
     const { guest } = this.manualToolGuest(owner, id)
     guest.setZoomFactor(factor)
     return guest.getZoomFactor()
+  }
+
+  /**
+   * Set the CSS color scheme of one attached page.
+   * @param owner - authenticated application renderer.
+   * @param id - exact tab lease.
+   * @param input - system, light or dark.
+   * @returns after Chromium acknowledges the change.
+   */
+  async setAppearance(owner: WebContents, id: DesktopBrowserLeaseId, input: unknown): Promise<void> {
+    if (input !== 'system' && input !== 'light' && input !== 'dark') throw new Error('Desktop browser appearance rejected')
+    const { guest, lease } = this.manualToolGuest(owner, id, true)
+    if (lease.devToolsRequested || guest.isDevToolsOpened()) throw new Error('Close DevTools to change page appearance')
+    const previous = lease.appearance
+    lease.appearance = input
+    try { await this.guestPresentation(owner, id, lease, guest).setAppearance(input) }
+    catch (error: unknown) {
+      if (lease.appearance === input) {
+        if (previous === undefined) delete lease.appearance
+        else lease.appearance = previous
+      }
+      throw error
+    }
+  }
+
+  /**
+   * Clear the selected data type in the exact tab's browser partition.
+   * @param owner - authenticated application renderer.
+   * @param id - exact tab lease.
+   * @param kind - HTTP cache or cookies. Paired account authentication uses profile sign-out.
+   * @returns after the selected data has been removed.
+   */
+  async clearData(owner: WebContents, id: DesktopBrowserLeaseId, kind: unknown): Promise<void> {
+    if (kind !== 'cache' && kind !== 'cookies') throw new Error('Desktop browser data choice rejected')
+    const { guest, lease } = this.manualToolGuest(owner, id, true)
+    const storage = guest.session
+    if (kind === 'cache') { await storage.clearCache(); return }
+    if (lease.profile !== undefined && lease.privateBrowsing !== true) throw new Error('Use sign-out for paired account authentication')
+    await storage.clearStorageData({ storages: ['cookies'] })
+    await storage.cookies.flushStore()
   }
 
   /**
@@ -276,7 +323,7 @@ export class DesktopBrowserGuests {
     const closed = (): void => {
       lease.devToolsRequested = false
       delete lease.devToolsFrontend
-      const appearance = lease.defaults?.appearance
+      const appearance = lease.appearance ?? lease.defaults?.appearance
       if (lease.invalidated || lease.release !== undefined || guest.isDestroyed() || appearance === undefined || appearance === 'system') return
       void lease.presentation?.setAppearance(appearance).catch((error: unknown) => {
         console.error('Desktop browser appearance could not be restored', error)
@@ -310,14 +357,24 @@ export class DesktopBrowserGuests {
     if (guest !== undefined && (lease.devToolsRequested || guest.isDevToolsOpened())) guest.closeDevTools()
   }
 
-  private manualToolGuest(owner: WebContents, id: DesktopBrowserLeaseId): { readonly guest: WebContents; readonly lease: GuestLease } {
-    const guest = this.inspectBrowser(owner, id)
-    const lease = this.leases.get(id)
-    if (guest === undefined || lease === undefined || lease.presentation?.hasViewport === true || !this.allowedNavigation(guest.getURL())
-      || (lease.profile !== undefined && this.websiteNavigation?.(owner, id) === false)) {
+  private manualToolGuest(owner: WebContents, id: DesktopBrowserLeaseId, allowPrivate = false):
+  { readonly guest: WebContents; readonly lease: GuestLease } {
+    const attached = this.attachedGuest(owner, id, allowPrivate)
+    if (attached === undefined || attached.lease.presentation?.hasViewport === true || !this.allowedNavigation(attached.guest.getURL())
+      || (attached.lease.profile !== undefined && this.websiteNavigation?.(owner, id) === false)) {
       throw new Error('Desktop browser page tools unavailable')
     }
-    return { guest, lease }
+    return attached
+  }
+
+  private guestPresentation(owner: WebContents, key: DesktopBrowserLeaseId, lease: GuestLease, guest: WebContents): BrowserPreviewViewport {
+    return lease.presentation ??= new BrowserPreviewViewport(guest,
+      () => this.leases.get(key) === lease && !lease.invalidated && lease.release === undefined
+        && lease.guest === guest && !owner.isDestroyed(),
+      () => {
+        console.error('Desktop browser presentation debugger ownership lost')
+        void this.release(owner, key).catch((error: unknown) => { console.error('Desktop browser release failed', error) })
+      })
   }
 
   /** @param address - requested agent destination. @returns whether normal guest navigation permits it. */
@@ -355,13 +412,7 @@ export class DesktopBrowserGuests {
     }
     const guest = lease.guest
     const defaults = lease.defaults
-    const presentation = (): BrowserPreviewViewport => lease.presentation ??= new BrowserPreviewViewport(guest,
-      () => this.leases.get(key) === lease && !lease.invalidated && lease.release === undefined
-        && lease.guest === guest && !owner.isDestroyed(),
-      () => {
-        console.error('Desktop browser presentation debugger ownership lost')
-        void this.release(owner, key).catch((error: unknown) => { console.error('Desktop browser release failed', error) })
-      })
+    const presentation = (): BrowserPreviewViewport => this.guestPresentation(owner, key, lease, guest)
     return executeHumanBrowserCommand({
       navigationHistory: guest.navigationHistory,
       ...(lease.presentation === undefined && defaults === undefined ? {} : {
@@ -371,8 +422,9 @@ export class DesktopBrowserGuests {
             guest.setZoomFactor(defaults.zoomFactor)
             lease.initializedZoom = true
           }
-          if (defaults !== undefined && defaults.appearance !== 'system' && !lease.devToolsRequested) {
-            await presentation().setAppearance(defaults.appearance)
+          const appearance = lease.appearance ?? defaults?.appearance
+          if (appearance !== undefined && appearance !== 'system' && !lease.devToolsRequested) {
+            await presentation().setAppearance(appearance)
           }
           await lease.presentation?.settled()
         },

@@ -218,6 +218,15 @@ export class DesktopBrowserPreview {
     if (!this.tab(owner, lease).control.humanMayAct) throw new Error('Desktop browser requires Human Takeover')
   }
 
+  /**
+   * Require Human Takeover for a bound tab. Native guest settings independently authenticate unbound personal and incognito tabs.
+   * @param owner - authenticated application renderer.
+   * @param lease - exact guest lease.
+   */
+  assertPageSettingsControl(owner: WebContents, lease: DesktopBrowserLeaseId): void {
+    if (this.tabs.has(lease)) this.assertLocalHuman(owner, lease)
+  }
+
   /** @param owner - authenticated primary renderer. @param lease - exact guest. @param human - requested control. */
   async control(owner: WebContents, lease: DesktopBrowserLeaseId, human: boolean): Promise<void> {
     if (typeof human !== 'boolean') throw new Error('Invalid browser control choice')

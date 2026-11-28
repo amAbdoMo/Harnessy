@@ -15,7 +15,7 @@ import {
   ICON_REGULAR_STROKE,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
-import type { DesktopWebsiteProfile } from '../../types.ts'
+import type { DesktopBrowserDefaults, DesktopWebsiteProfile } from '../../types.ts'
 import type { SidebarRightTabParamsFor } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { openResponsiveTabParams, type BrowserResponsiveInjected } from '../responsive.ts'
 import type { BrowserInjected } from '../browser/BrowserController.ts'
@@ -173,8 +173,9 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
       || requests.requests.some(request => request.status === 'granted')))
   const failure = state?.addressFailure
   const error = frame.error
-  const visiblePageKey = tab.visible && profileId === undefined && !humanAccessBlocked && frame.humanControl === true
+  const humanPage = tab.visible && !humanAccessBlocked && frame.humanControl === true
     && frame.address === 'observed' && error === undefined && target !== undefined
+  const visiblePageKey = humanPage && profileId === undefined
     ? `${state?.addressRevision ?? 0}:${target.url}` : undefined
   const findAvailable = visiblePageKey !== undefined && !frame.loading
   const listLocalServers = !privateBrowsing && profileId === undefined ? props.listLocalServers : undefined
@@ -206,6 +207,16 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
   const sizing = viewportDimensions === undefined || viewport === undefined ? undefined
     : { dimensions: viewportDimensions, aspectRatio: viewport.layout.aspectRatio, apply: viewport.set, t }
   const commands: BrowserPageCommand[] = []
+  const pageSettings = humanPage && !frame.loading
+  const appearance = pageSettings && frame.appearance !== undefined
+    ? { value: frame.appearance, set: (choice: DesktopBrowserDefaults['appearance']) => props.setAppearance(tab.id, choice) }
+    : undefined
+  const cleanup = pageSettings && frame.cleanupAvailable === true
+  const clearCookies = cleanup && (profileId === undefined || props.personalProfile === true)
+    ? () => props.clearData(tab.id, 'cookies') : undefined
+  if (cleanup) commands.push({
+    id: 'clear-cache', label: t('page.data.cache'), run: () => props.clearData(tab.id, 'cache'), success: 'page.data.cacheCleared',
+  })
   const poppedOut = frame.popoutOpen === true
   if (poppedOut || (findAvailable && frame.popoutOpen === false && !recordingBusy && !sharingBusy)) {
     commands.push({ id: 'popout', label: t(poppedOut ? 'page.popout.dock' : 'page.popout.open'),
@@ -326,12 +337,14 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
               useWebsiteProfiles={useWebsiteProfiles}
               t={t} /></div>
           </details>}
-          {!privateBrowsing && props.addFeedback !== undefined && <BrowserPageActions visible={tab.visible} disabled={humanAccessBlocked}
+          {(appearance !== undefined || cleanup || (!privateBrowsing && props.addFeedback !== undefined)) &&
+          <BrowserPageActions visible={tab.visible} disabled={humanAccessBlocked}
             hasPage={frame.address === 'observed' && !frame.loading && error === undefined}
             find={findAvailable ? openFind : undefined}
             responsivePreview={responsivePreview}
-            hardReload={() => { hardReload(tab.id) }} capture={() => props.capture(tab.id)}
-            addFeedback={props.addFeedback} zoom={zoom} viewport={viewport} commands={commands} trigger={actionsTrigger} t={t} />}
+            hardReload={privateBrowsing ? undefined : () => { hardReload(tab.id) }} capture={() => props.capture(tab.id)}
+            addFeedback={privateBrowsing ? undefined : props.addFeedback} appearance={appearance} clearCookies={clearCookies}
+            zoom={zoom} viewport={viewport} commands={commands} trigger={actionsTrigger} t={t} />}
         </form>
         {sizing !== undefined && <BrowserViewportControls {...sizing} />}
         {findOpen && <BrowserFindBar tabId={tab.id} input={findInput} findInPage={findInPage}

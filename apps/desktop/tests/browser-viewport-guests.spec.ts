@@ -16,6 +16,8 @@ vi.mock('electron', async () => {
         storage = Object.assign(new EventEmitter(), {
           setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(), setDevicePermissionHandler: vi.fn(),
           setDisplayMediaRequestHandler: vi.fn(), webRequest: { onBeforeRequest: vi.fn() },
+          clearCache: vi.fn(async () => {}), clearStorageData: vi.fn(async () => {}),
+          cookies: { flushStore: vi.fn(async () => {}) },
         })
         electron.partitions.set(partition, storage)
       }
@@ -42,7 +44,7 @@ function fixture(profile?: DesktopWebsiteProfileId) {
   })
   const guest = Object.assign(new EventEmitter(), {
     hostWebContents: owner, session: session.fromPartition(reservation.partition),
-    getType: () => 'webview', getURL: () => `about:blank#${reservation.lease}`, isDestroyed: () => destroyed,
+    getType: () => 'webview', getURL: vi.fn(() => `about:blank#${reservation.lease}`), isDestroyed: () => destroyed,
     isDevToolsOpened: () => false, debugger: debuggerApi, setWindowOpenHandler: vi.fn(),
     navigationHistory: { canGoBack: () => false, canGoForward: () => false, goBack: vi.fn(), goForward: vi.fn() },
     loadURL: vi.fn(async (_url: string) => {}), reload: vi.fn(),
@@ -84,6 +86,28 @@ it('rejects saved-account preview before its revision can displace Human navigat
     expect(f.guest.loadURL).toHaveBeenCalledExactlyOnceWith('https://example.test/')
     expect(f.debuggerApi.attach).not.toHaveBeenCalled()
   } finally { await f.dispose() }
+})
+
+it('clears only the requested data from the owned browser partition', async () => {
+  const f = fixture()
+  const other = fixture()
+  try {
+    f.guest.getURL.mockReturnValue('https://example.test/')
+    const storage = f.guest.session
+    await expect(f.guests.clearData(other.owner, f.reservation.lease, 'cookies')).rejects.toThrow('page tools unavailable')
+    await expect(f.guests.clearData(f.owner, f.reservation.lease, 'all')).rejects.toThrow('data choice rejected')
+    expect(storage.clearStorageData).not.toHaveBeenCalled()
+    expect(storage.clearCache).not.toHaveBeenCalled()
+    await f.guests.clearData(f.owner, f.reservation.lease, 'cache')
+    expect(storage.clearCache).toHaveBeenCalledOnce()
+    expect(storage.clearStorageData).not.toHaveBeenCalled()
+    await f.guests.clearData(f.owner, f.reservation.lease, 'cookies')
+    expect(storage.clearStorageData).toHaveBeenCalledExactlyOnceWith({ storages: ['cookies'] })
+    expect(storage.cookies.flushStore).toHaveBeenCalledOnce()
+    expect(storage.clearCache).toHaveBeenCalledOnce()
+    expect(other.guest.session.clearCache).not.toHaveBeenCalled()
+    expect(other.guest.session.clearStorageData).not.toHaveBeenCalled()
+  } finally { await Promise.all([f.dispose(), other.dispose()]) }
 })
 
 it('cancels only the captured ordinary guest and ignores foreign-owner, replacement and late cancellation', async () => {

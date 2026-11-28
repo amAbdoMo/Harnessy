@@ -1752,14 +1752,21 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
     }
   })
 
-  it.skipIf(process.platform !== 'win32')('reuses personal profiles and clears independent incognito sessions',
+  it.skipIf(process.platform !== 'win32')('reuses personal profiles, applies tab appearance and clears isolated browser data',
     { timeout: 240_000 }, async () => {
       const root = mkdtempSync(join(tmpdir(), 'dsh-browser-privacy-'))
       const env = childEnvironment(root)
       env.DEEPSEEK_API_KEY = 'fixture-key-not-an-external-credential'
       const model = websiteModelFixture()
       const marker = 'private-tab-' + randomUUID()
+      let cachedRequests = 0
       const website = createServer((request, response) => {
+        if (request.url === '/cached') {
+          cachedRequests++
+          response.setHeader('cache-control', 'public, max-age=3600')
+          response.end('cache fixture '.repeat(4096))
+          return
+        }
         response.setHeader('content-type', 'text/html')
         if (request.url === '/saved') response.setHeader('set-cookie', 'fixture_auth=personal; Path=/; Max-Age=3600')
         if (request.url === '/private?' + marker) response.setHeader('set-cookie', 'fixture_auth=incognito; Path=/; Max-Age=3600')
@@ -1829,6 +1836,60 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         const reused = await entered(desktop, page, `${origin}/probe`)
         expect(reused).not.toBe(personal)
         expect(await inspect(desktop, reused)).toEqual({ persistent: true, cookies: ['personal'], storage: 'personal data' })
+
+        const selectAction = async (name: string): Promise<void> => {
+          await page.getByRole('button', { name: 'Page actions', exact: true }).click()
+          await page.getByRole('menuitem', { name, exact: true }).click()
+        }
+        const dark = (id: number) => desktop.evaluate(({ webContents }, nativeId) =>
+          webContents.fromId(nativeId)!.executeJavaScript("matchMedia('(prefers-color-scheme: dark)').matches"), id)
+        const systemAppearance = await dark(reused)
+        const otherAppearance = await dark(personal)
+        const setAppearance = async (name: string): Promise<void> => {
+          await selectAction('Appearance')
+          await page.getByRole('menuitem', { name, exact: true }).click()
+        }
+        await setAppearance('Light')
+        await expect.poll(() => dark(reused)).toBe(false)
+        expect(await dark(personal)).toBe(otherAppearance)
+        await setAppearance('Dark')
+        await expect.poll(() => dark(reused)).toBe(true)
+        expect(await dark(personal)).toBe(otherAppearance)
+        expect(await entered(desktop, page, `${origin}/probe?appearance=retained`)).toBe(reused)
+        expect(await dark(reused)).toBe(true)
+        await setAppearance('System')
+        await expect.poll(() => dark(reused)).toBe(systemAppearance)
+
+        const readCache = () => desktop.evaluate(({ webContents }, nativeId) => webContents.fromId(nativeId)!
+          .executeJavaScript("fetch('/cached', { cache: 'force-cache' }).then(response => response.text())"), reused)
+        const cached = await readCache()
+        expect(cached.length).toBeGreaterThan(40_000)
+        expect(await readCache()).toBe(cached)
+        expect(cachedRequests).toBe(1)
+        await selectAction('Clear cache')
+        await page.getByText('Browser cache cleared', { exact: true }).waitFor()
+        expect(await readCache()).toBe(cached)
+        expect(cachedRequests).toBe(2)
+        expect(await inspect(desktop, reused)).toEqual({ persistent: true, cookies: ['personal'], storage: 'personal data' })
+
+        const witness = 'unrelated-browser-fixture-' + randomUUID()
+        await desktop.evaluate(({ session }, { partition, url }) => session.fromPartition(partition).cookies
+          .set({ url, name: 'fixture_auth', value: 'other' }), { partition: witness, url: origin })
+        await selectAction('Clear cookies')
+        const confirm = page.getByRole('dialog', { name: 'Clear cookies', exact: true })
+        await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
+        expect((await inspect(desktop, reused)).cookies).toEqual(['personal'])
+        await selectAction('Clear cookies')
+        await confirm.getByRole('button', { name: 'Clear cookies', exact: true }).click()
+        await page.getByText('Cookies cleared', { exact: true }).waitFor()
+        expect(await inspect(desktop, reused)).toEqual({ persistent: true, cookies: [], storage: 'personal data' })
+        expect((await inspect(desktop, personal)).cookies).toEqual([])
+        expect(await readCache()).toBe(cached)
+        expect(cachedRequests).toBe(2)
+        const otherCookies = await desktop.evaluate(({ session }, partition) =>
+          session.fromPartition(partition).cookies.get({ name: 'fixture_auth' }), witness)
+        expect(otherCookies.map(cookie => cookie.value)).toEqual(['other'])
+        expect(await entered(desktop, page, `${origin}/saved`)).toBe(reused)
 
         await choose(page, 'New incognito tab')
         const sidebar = page.locator('[data-rightbar-col]')

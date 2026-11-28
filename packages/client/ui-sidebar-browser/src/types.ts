@@ -246,6 +246,9 @@ export interface DesktopBrowserDefaults {
   readonly appearance: 'system' | 'light' | 'dark'
 }
 
+/** Data that a human can clear in the active tab's browser partition. */
+export type BrowserDataKind = 'cookies' | 'cache'
+
 /** Human toolbar and presentation actions; Main checks the exact lease and account reservation before execution. */
 export type DesktopBrowserHumanCommand = (
   | { readonly kind: 'navigate'; readonly url: string }
@@ -272,6 +275,10 @@ export interface DesktopBrowserBridge {
   status?(lease: DesktopBrowserLeaseId): Promise<BrowserTabStatus>
   /** @param lease - locally controlled page. @param factor - zoom from 0.5 to 3. @returns Chromium's applied factor. */
   setZoom?(lease: DesktopBrowserLeaseId, factor: number): Promise<number>
+  /** @param lease - locally controlled page. @param appearance - CSS color scheme. @returns after native acknowledgement. */
+  setAppearance?(lease: DesktopBrowserLeaseId, appearance: DesktopBrowserDefaults['appearance']): Promise<void>
+  /** @param lease - locally controlled page. @param kind - exact browser data to remove. @returns after removal. */
+  clearData?(lease: DesktopBrowserLeaseId, kind: BrowserDataKind): Promise<void>
   /** @param lease - locally controlled ordinary page. @returns after native inspector dispatch. */
   openDevTools?(lease: DesktopBrowserLeaseId): Promise<void>
   /** @returns reachable local web server addresses for the Windows start page. */

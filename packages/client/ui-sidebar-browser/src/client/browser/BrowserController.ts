@@ -4,6 +4,7 @@ import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { BrowserAnnotationCapture, BrowserPickedElement, BrowserTabStatus, DesktopWebsiteProfileId, DesktopWebsiteRequestId } from '../../types.ts'
 import type { BrowserRecordingDocumentId, BrowserRecordingFrame, BrowserRecordingIndicators } from '../../types.ts'
+import type { BrowserDataKind, DesktopBrowserDefaults } from '../../types.ts'
 import type { BrowserViewportAction } from './defaults.ts'
 import type { WebsiteRequestPageState } from './WebsiteRequestPage.ts'
 import type { BrowserFrameState, BrowserRemoteShareControl } from './BrowserFrame.ts'
@@ -274,6 +275,26 @@ export class BrowserController implements HostObservable<BrowserControllerState>
   }
 
   /**
+   * Set only the mounted tab's page appearance.
+   * @param appearance - CSS color scheme.
+   * @returns after native acknowledgement.
+   */
+  setAppearance(appearance: DesktopBrowserDefaults['appearance']): Promise<void> {
+    if (this.disposed || this.page.frame.setAppearance === undefined) return Promise.reject(new Error('Browser appearance unavailable'))
+    return this.page.frame.setAppearance(appearance)
+  }
+
+  /**
+   * Clear one data type in the mounted tab's partition.
+   * @param kind - cookies or HTTP cache.
+   * @returns after native cleanup.
+   */
+  clearData(kind: BrowserDataKind): Promise<void> {
+    if (this.disposed || this.page.frame.clearData === undefined) return Promise.reject(new Error('Browser cleanup unavailable'))
+    return this.page.frame.clearData(kind)
+  }
+
+  /**
    * Apply the optional embedding-sandbox control; unsupported providers remain unchanged.
    * @param enabled - whether to enforce the provider's embedding sandbox.
    */
@@ -422,6 +443,10 @@ export interface BrowserTabControllers {
   openDevTools(tabId: TabId): Promise<void>
   /** @param tabId - owning ordinary tab. @param open - open or dock the preview. @returns after native dispatch. */
   setPopout(tabId: TabId, open: boolean): Promise<void>
+  /** @param tabId - owning tab. @param appearance - CSS color scheme. @returns after native acknowledgement. */
+  setAppearance(tabId: TabId, appearance: DesktopBrowserDefaults['appearance']): Promise<void>
+  /** @param tabId - owning tab. @param kind - selected data type. @returns after native cleanup. */
+  clearData(tabId: TabId, kind: BrowserDataKind): Promise<void>
   /** @param tabId - owning tab. @param enabled - provider's optional sandbox control. */
   setSandbox(tabId: TabId, enabled: boolean): void
 }
@@ -541,6 +566,8 @@ export function createBrowserControllers(actions: BoundActions<BrowserStore>, cr
     setViewportLayout: (id, action) => { controller(id)?.setViewportLayout(action) },
     openDevTools: id => controller(id)?.openDevTools() ?? Promise.reject(new Error('Browser tab unavailable')),
     setPopout: (id, open) => controller(id)?.setPopout(open) ?? Promise.reject(new Error('Browser tab unavailable')),
+    setAppearance: (id, appearance) => controller(id)?.setAppearance(appearance) ?? Promise.reject(new Error('Browser tab unavailable')),
+    clearData: (id, kind) => controller(id)?.clearData(kind) ?? Promise.reject(new Error('Browser tab unavailable')),
     setSandbox: (id, enabled) => { controller(id)?.setSandbox(enabled) },
   }
 }

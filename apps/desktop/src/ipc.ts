@@ -33,6 +33,8 @@ export const DESKTOP_IPC = {
   browserProjectAccessList: 'dsh-desktop:browser-project-access-list',
   browserProjectAccessSet: 'dsh-desktop:browser-project-access-set',
   browserSetZoom: 'dsh-desktop:browser-set-zoom',
+  browserSetAppearance: 'dsh-desktop:browser-set-appearance',
+  browserClearData: 'dsh-desktop:browser-clear-data',
   browserOpenDevTools: 'dsh-desktop:browser-open-devtools',
   browserCapture: 'dsh-desktop:browser-capture',
   browserCaptureRecordingFrame: 'dsh-desktop:browser-capture-recording-frame',

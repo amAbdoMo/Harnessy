@@ -24,7 +24,7 @@ export class BrowserPreviewViewport {
   private detached = false
   private disposed = false
   private failure: Error | undefined
-  private appearance: Promise<void> | undefined
+  private appearance: { readonly value: DesktopBrowserDefaults['appearance']; readonly pending: Promise<void> } | undefined
   private readonly onDetached = (): void => {
     this.detached = true
     if (!this.disposed && this.usable()) this.ownershipLost()
@@ -53,16 +53,16 @@ export class BrowserPreviewViewport {
   }
 
   /** @param appearance - page color scheme override. @returns after Chromium acknowledges the preference. */
-  setAppearance(appearance: Exclude<DesktopBrowserDefaults['appearance'], 'system'>): Promise<void> {
-    if (this.appearance !== undefined) return this.appearance
+  setAppearance(appearance: DesktopBrowserDefaults['appearance']): Promise<void> {
+    if (this.appearance?.value === appearance) return this.appearance.pending
     const operation = this.enqueue(async () => {
       await this.guest.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-color-scheme', value: appearance }],
+        features: appearance === 'system' ? [] : [{ name: 'prefers-color-scheme', value: appearance }],
       })
     })
-    this.appearance = operation
+    this.appearance = { value: appearance, pending: operation }
     void operation.catch((_error: unknown) => {
-      if (this.appearance === operation) this.appearance = undefined
+      if (this.appearance?.pending === operation) this.appearance = undefined
     })
     return operation
   }
