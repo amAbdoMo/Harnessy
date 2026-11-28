@@ -77,6 +77,7 @@ export function websiteModelFixture(access: 'ask' | 'automatic' = 'ask', fallbac
     response.once('close', () => { if (held.get(phase)?.response === response) held.delete(phase) })
   }
   const server = createServer((request, response) => {
+    if (request.method === 'HEAD' && request.url === '/') { response.writeHead(404).end(); return }
     responses.add(response)
     response.once('close', () => responses.delete(response))
     if (stopped) { response.writeHead(503).end(); return }

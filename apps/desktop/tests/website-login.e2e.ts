@@ -675,6 +675,75 @@ describe('native dialog source helper', () => {
 })
 
 describe.skipIf(missing.length > 0)(`built Native Website login${missing.length ? ` (missing artifacts: ${missing.join(', ')})` : ''}`, () => {
+  it.skipIf(process.platform !== 'win32')('discovers a Windows dev server and keeps recent pages after restart', { timeout: 240_000, retry: 0 }, async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-browser-start-'))
+    const env = childEnvironment(root)
+    env.DEEPSEEK_API_KEY = 'fixture-key-not-an-external-credential'
+    const model = websiteModelFixture()
+    const website = createServer((_request, response) => {
+      response.setHeader('content-type', 'text/html; charset=utf-8')
+      response.end('<!doctype html><title>Local discovery fixture</title><h1>Local discovery fixture</h1>')
+    })
+    let app: ElectronApplication | undefined
+    let failure: unknown
+    const startPage = async (): Promise<Page> => {
+      app = await launchBrowserAcceptanceDesktop(env)
+      const page = await englishBrowserAcceptancePage(app)
+      const composer = page.locator('[data-composer-input][contenteditable="true"]').last()
+      await composer.waitFor({ timeout: 120_000 })
+      await composer.fill('Create a chat for the browser start page. Reply without tools.')
+      await composer.press('Enter')
+      await page.locator('[data-chat-turn]').getByText('Website acceptance', { exact: true }).last().waitFor({ timeout: 60_000 })
+      const expand = page.locator('[data-sidebar-right-expand]')
+      if (await expand.isVisible()) await expand.click()
+      const guide = page.locator('[data-sidebar-right-guide-entry="browser"]')
+      if (!await guide.isVisible()) await page.locator('[data-rightbar-col]').getByRole('button', { name: 'New tab', exact: true }).click()
+      await guide.click()
+      return page
+    }
+    const verifyPage = async (page: Page, url: string): Promise<void> => {
+      const guest = await activeBrowserGuest(page)
+      await expect.poll(() => app!.evaluate(({ webContents }, id) => {
+        const contents = webContents.fromId(id)!
+        return { url: contents.getURL(), title: contents.getTitle() }
+      }, guest)).toEqual({ url, title: 'Local discovery fixture' })
+    }
+    try {
+      const modelUrl = await listen(model.server)
+      await new DesktopProjectManager(resolveDesktopPaths(env.DSH_HOME, env.DSH_DESKTOP_PROFILE_DIR), { dsh: project }).applyRelease()
+      writeFileSync(join(env.DSH_DESKTOP_PROFILE_DIR!, 'cordis.patch.yml'),
+        '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n'
+        + `- id: llm-deepseek\n  disabled: false\n  config:\n    baseURL: ${modelUrl}\n    thinking: disabled\n`
+        + '- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n    reasoningEffort: off\n')
+      const page = await startPage()
+      const url = `${await listen(website)}/`
+      await page.getByRole('region', { name: 'Local servers', exact: true })
+        .getByRole('button', { name: url, exact: true }).click({ timeout: 45_000 })
+      await verifyPage(page, url)
+      await stopDesktop(app!, env)
+      app = undefined
+
+      const reopened = await startPage()
+      const recent = reopened.getByRole('region', { name: 'Recently used', exact: true })
+      await recent.getByRole('button', { name: `Local discovery fixture ${url}`, exact: true }).click()
+      await verifyPage(reopened, url)
+      expect(model.errors).toEqual([])
+    } catch (error) { failure = error; throw error }
+    finally {
+      model.dispose()
+      const cleanupErrors: unknown[] = []
+      if (app !== undefined) { try { await stopDesktop(app, env) } catch (error) { cleanupErrors.push(error) } }
+      for (const server of [website, model.server]) {
+        if (server.listening) { try { await closeServer(server) } catch (error) { cleanupErrors.push(error) } }
+      }
+      if (failure === undefined && cleanupErrors.length === 0) await removeOwned(root)
+      else cleanupErrors.push(new Error(`Native browser start acceptance retained diagnostics: ${root}`))
+      if (cleanupErrors.length > 0) {
+        throw new AggregateError([...(failure === undefined ? [] : [failure]), ...cleanupErrors], 'Native browser start acceptance failed')
+      }
+    }
+  })
+
   it('opens new Browser tabs with saved defaults before and after restarting Desktop', { timeout: 300_000, retry: 0 }, async () => {
     expect(process.platform).toBe('win32')
     expect(readClientBuildRecord(repository).environment.DSH_CLIENT_BUILD_PROFILE).toBe('custom-harness')
@@ -751,13 +820,8 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
       }
       let page = await launch()
       await chat(page, 'Create the native browser defaults test session. Reply without tools.')
-      await openNew(page, false)
-      const localServer = page.getByRole('region', { name: 'Local servers', exact: true })
-        .getByRole('button', { name: `${origin}/`, exact: true })
-      await localServer.click({ timeout: 45_000 })
-      const existing = await activeBrowserGuest(page)
+      const existing = await open(page, 'existing', false)
       await expect.poll(() => stateOf(app!, existing)).toMatchObject({ title: 'Browser defaults fixture', zoom: 1 })
-      expect(await app!.evaluate(({ webContents }, id) => webContents.fromId(id)!.getURL(), existing)).toBe(`${origin}/`)
       const dialog = await openBrowserSettings(page)
       for (const [label, value] of [['Page zoom', '125%'], ['Viewport', 'Phone (portrait)'], ['Page appearance', 'Dark']] as const) {
         await dialog.getByRole('combobox', { name: label, exact: true }).click()
@@ -806,11 +870,6 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
       await clear.getByRole('combobox', { name: 'Default browser profile', exact: true }).click()
       await page.getByRole('option', { name: 'No default profile', exact: true }).click()
       await clear.getByRole('button', { name: 'Close', exact: true }).click()
-      await openNew(page, true)
-      const history = page.getByRole('region', { name: 'Recently used', exact: true })
-      await history.getByRole('button', { name: `Browser defaults fixture ${origin}/`, exact: true }).click()
-      const recentGuest = await activeBrowserGuest(page)
-      await expect.poll(() => app!.evaluate(({ webContents }, id) => webContents.fromId(id)!.getURL(), recentGuest)).toBe(`${origin}/`)
       const afterRestart = await open(page, 'restarted', true)
       await expect.poll(() => stateOf(app!, afterRestart)).toEqual(expected)
       expect(await app!.evaluate(({ webContents }, id) => webContents.fromId(id)!.getURL(), profileGuest)).toBe(`${origin}/preferred`)
