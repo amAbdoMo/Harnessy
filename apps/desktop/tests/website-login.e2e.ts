@@ -1753,7 +1753,7 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
   })
 
   it.skipIf(process.platform !== 'win32')('reuses personal profiles, applies tab appearance and clears isolated browser data',
-    { timeout: 240_000 }, async () => {
+    { timeout: 240_000, retry: 0 }, async () => {
       const root = mkdtempSync(join(tmpdir(), 'dsh-browser-privacy-'))
       const env = childEnvironment(root)
       env.DEEPSEEK_API_KEY = 'fixture-key-not-an-external-credential'
@@ -1843,7 +1843,6 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         }
         const dark = (id: number) => desktop.evaluate(({ webContents }, nativeId) =>
           webContents.fromId(nativeId)!.executeJavaScript("matchMedia('(prefers-color-scheme: dark)').matches"), id)
-        const systemAppearance = await dark(reused)
         const otherAppearance = await dark(personal)
         const setAppearance = async (name: string): Promise<void> => {
           await selectAction('Appearance')
@@ -1857,6 +1856,9 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         expect(await dark(personal)).toBe(otherAppearance)
         expect(await entered(desktop, page, `${origin}/probe?appearance=retained`)).toBe(reused)
         expect(await dark(reused)).toBe(true)
+        const systemAppearance = await desktop.evaluate(({ nativeTheme }) => nativeTheme.shouldUseDarkColors)
+        await setAppearance(systemAppearance ? 'Light' : 'Dark')
+        await expect.poll(() => dark(reused)).toBe(!systemAppearance)
         await setAppearance('System')
         await expect.poll(() => dark(reused)).toBe(systemAppearance)
 

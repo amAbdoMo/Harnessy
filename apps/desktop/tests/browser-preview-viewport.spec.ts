@@ -43,7 +43,8 @@ it('suspends a page color scheme for DevTools and reapplies it on the same guest
     await Promise.all([f.metrics.setAppearance('light'), f.metrics.setAppearance('system')])
     expect(f.debuggerApi.sendCommand).toHaveBeenNthCalledWith(3, 'Emulation.setEmulatedMedia',
       { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
-    expect(f.debuggerApi.sendCommand).toHaveBeenNthCalledWith(4, 'Emulation.setEmulatedMedia', { features: [] })
+    expect(f.debuggerApi.sendCommand).toHaveBeenNthCalledWith(4, 'Emulation.setEmulatedMedia',
+      { features: [{ name: 'prefers-color-scheme', value: '' }] })
     await f.metrics.set({ width: 390, height: 844, scale: 1 })
     expect(f.metrics.hasViewport).toBe(true)
     expect(f.debuggerApi.attach).toHaveBeenCalledTimes(2)

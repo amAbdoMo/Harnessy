@@ -57,7 +57,7 @@ export class BrowserPreviewViewport {
     if (this.appearance?.value === appearance) return this.appearance.pending
     const operation = this.enqueue(async () => {
       await this.guest.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: appearance === 'system' ? [] : [{ name: 'prefers-color-scheme', value: appearance }],
+        features: [{ name: 'prefers-color-scheme', value: appearance === 'system' ? '' : appearance }],
       })
     })
     this.appearance = { value: appearance, pending: operation }
