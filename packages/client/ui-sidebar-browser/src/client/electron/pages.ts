@@ -4,7 +4,7 @@ import type { BrowserPage, BrowserPageOptions } from '../browser/BrowserPage.ts'
 import type { WebsiteRequestSession } from '../browser/WebsiteRequestSession.ts'
 import { ElectronWebViewImpl } from './ElectronWebViewImpl.ts'
 import { ElectronWebviewPresentation } from './ElectronWebviewPresentation.ts'
-import { browserViewportDimensions, type BrowserDefaults } from '../browser/defaults.ts'
+import type { BrowserDefaults } from '../browser/defaults.ts'
 
 /**
  * Assemble an idle Electron provider; guest creation waits for mounting and navigation.
@@ -20,10 +20,9 @@ export function createElectronPage(options: BrowserPageOptions, bridge: DesktopB
   const presentation = new ElectronWebviewPresentation({
     mounted: () => { frame.attach() },
     unmounted: () => { frame.detach() },
-  }, defaults === undefined ? undefined : browserViewportDimensions(defaults))
+  })
   const pageRequests = options.profileId === undefined || options.sessionId !== undefined
     ? undefined : requests?.createPage(options.profileId)
-  const native = defaults === undefined ? undefined : { appearance: defaults.appearance, zoomFactor: defaults.zoomFactor }
-  const frame = new ElectronWebViewImpl(options, bridge, workspace, presentation, pageRequests, native)
+  const frame = new ElectronWebViewImpl(options, bridge, workspace, presentation, pageRequests, defaults)
   return { frame, presentation, ...(pageRequests === undefined ? {} : { requests: pageRequests }) }
 }

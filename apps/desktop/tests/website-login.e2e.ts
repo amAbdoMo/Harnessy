@@ -857,7 +857,13 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
       const external = page.getByRole('link', { name: 'Open in system browser', exact: true })
       await internal.waitFor({ timeout: 60_000 })
 
+      await page.evaluate(() => { localStorage.setItem('dsh.browser.recording', JSON.stringify({ frameRate: '24', clicks: true, keys: false })) })
+
       const dialog = await openBrowserSettings(page)
+      const recordingSettings = dialog.getByRole('region', { name: 'Recording settings', exact: true })
+      expect(await recordingSettings.getByRole('combobox', { name: 'Frame rate' }).innerText()).toContain('24 FPS')
+      expect(await recordingSettings.getByRole('checkbox', { name: 'Show mouse clicks' }).isChecked()).toBe(true)
+      await recordingSettings.getByRole('checkbox', { name: 'Show key presses' }).check()
       await dialog.getByRole('combobox', { name: 'Viewport', exact: true }).click()
       await page.getByRole('option', { name: 'Custom size', exact: true }).click()
       const width = dialog.getByRole('textbox', { name: 'Width (px)', exact: true })
@@ -882,6 +888,26 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         return contents.executeJavaScript('({width: innerWidth, height: innerHeight, address: location.href})')
       }, guest)).toEqual({ width: 932, height: 612, address: `${origin}/inside` })
       await desktop.evaluate(({ webContents }, id) => webContents.fromId(id)!.executeJavaScript('window.fixtureState = "kept"'), guest)
+      const openViewport = async (name: string): Promise<void> => {
+        await page.getByRole('button', { name: 'Page actions', exact: true }).click()
+        await page.getByRole('menuitem', { name: 'Viewport', exact: true }).click()
+        await page.getByRole('menuitem', { name, exact: true }).click()
+      }
+      const guestViewport = () => desktop.evaluate(({ webContents }, id) => webContents.fromId(id)!.executeJavaScript(`({
+        width: innerWidth, height: innerHeight, landscape: matchMedia('(orientation: landscape)').matches, state: window.fixtureState,
+      })`), guest)
+      await openViewport('Rotate viewport')
+      await expect.poll(guestViewport).toEqual({ width: 612, height: 932, landscape: false, state: 'kept' })
+      await openViewport('Phone (portrait)')
+      await expect.poll(guestViewport).toEqual({ width: 390, height: 844, landscape: false, state: 'kept' })
+      await openViewport('Rotate viewport')
+      await expect.poll(guestViewport).toEqual({ width: 844, height: 390, landscape: true, state: 'kept' })
+      await openViewport('Tablet (landscape)')
+      await expect.poll(guestViewport).toEqual({ width: 1024, height: 768, landscape: true, state: 'kept' })
+      await openViewport('Rotate viewport')
+      await expect.poll(guestViewport).toEqual({ width: 768, height: 1024, landscape: false, state: 'kept' })
+      await openViewport('Fill panel')
+      expect(await activeBrowserGuest(page)).toBe(guest)
       const collapse = page.getByRole('button', { name: 'Collapse right sidebar', exact: true })
       const floatingBrowser = page.locator('[data-dockkit-float]').filter({ has: page.locator('webview[data-sidebar-browser-frame]') })
       await collapse.click()
@@ -940,6 +966,10 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
       expect(await restored.getByRole('textbox', { name: 'Width (px)', exact: true }).inputValue()).toBe('932')
       expect(await restored.getByRole('textbox', { name: 'Height (px)', exact: true }).inputValue()).toBe('612')
       expect(await restored.getByRole('combobox', { name: 'Search engine', exact: true }).innerText()).toContain('Bing')
+      const restoredRecording = restored.getByRole('region', { name: 'Recording settings', exact: true })
+      expect(await restoredRecording.getByRole('combobox', { name: 'Frame rate' }).innerText()).toContain('24 FPS')
+      expect(await restoredRecording.getByRole('checkbox', { name: 'Show mouse clicks' }).isChecked()).toBe(true)
+      expect(await restoredRecording.getByRole('checkbox', { name: 'Show key presses' }).isChecked()).toBe(true)
       expect(await restored.getByRole('switch', { name: 'Auto-show floating preview', exact: true }).getAttribute('aria-checked')).toBe('false')
       await expect.poll(() => restored.getByRole('switch', { name: 'Allow agent browser access', exact: true }).getAttribute('aria-checked')).toBe('false')
       await restored.getByRole('button', { name: 'System browser', exact: true }).waitFor()
@@ -1818,18 +1848,66 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         await app.evaluate(({ webContents }, id) => { webContents.fromId(id)!.closeDevTools() }, nativeId)
         await expect.poll(devToolsOpen).toBe(false)
 
+        const recordingSettings = await openBrowserSettings(page)
+        const recordingGroup = recordingSettings.getByRole('region', { name: 'Recording settings', exact: true })
+        await recordingGroup.getByRole('combobox', { name: 'Frame rate' }).click()
+        await page.getByRole('option', { name: '15 FPS' }).click()
+        await recordingGroup.getByRole('checkbox', { name: 'Show mouse clicks' }).check()
+        await recordingGroup.getByRole('checkbox', { name: 'Show key presses' }).check()
+        await recordingSettings.getByRole('button', { name: 'Close', exact: true }).click()
+        await recordingSettings.waitFor({ state: 'hidden' })
         await actions.click()
         await page.getByRole('menuitem', { name: 'Record page', exact: true }).click()
-        await browser.getByRole('button', { name: 'Stop recording', exact: true }).click()
+        const stopRecording = browser.getByRole('button', { name: 'Stop recording', exact: true })
+        await stopRecording.waitFor()
+        const webview = browser.locator('webview[data-sidebar-browser-frame]:visible')
+        await webview.click({ position: { x: 55, y: 52 } })
+        await webview.press('Tab')
+        await app.evaluate(({ webContents }, id) => webContents.fromId(id)!.executeJavaScript(`new Promise(resolve => {
+          let steps = 0
+          const next = () => {
+            document.body.style.backgroundColor = steps % 2 === 0 ? '#dff' : '#fdf'
+            if (++steps === 6) { document.body.style.removeProperty('background-color'); resolve(true) }
+            else setTimeout(next, 165)
+          }
+          next()
+        })`), nativeId)
+        await stopRecording.click()
         const save = browser.getByRole('button', { name: 'Save WebM', exact: true })
         await save.waitFor()
         const savedVideo = join(root, 'browser-recording.webm')
-        await app.evaluate(({ session }, path) => { session.defaultSession.once('will-download', (_event, item) => { item.setSavePath(path) }) }, savedVideo)
+        const downloadResult = join(root, 'browser-recording-download.txt')
+        await app.evaluate(({ session }, { path, result }) => {
+          session.defaultSession.once('will-download', (_event, item) => {
+            item.setSavePath(path)
+            item.once('done', (_event, state) => { process.getBuiltinModule('node:fs')!.writeFileSync(result, state) })
+          })
+        }, { path: savedVideo, result: downloadResult })
         await save.click()
-        await expect.poll(async () => {
-          const file = await readFile(savedVideo).catch(() => undefined)
-          return file === undefined || file.byteLength < 100 ? '' : file.subarray(0, 4).toString('hex')
-        }).toBe('1a45dfa3')
+        await expect.poll(() => readFile(downloadResult, 'utf8').catch(() => '')).toBe('completed')
+        const videoBytes = await readFile(savedVideo)
+        expect(videoBytes.subarray(0, 4).toString('hex')).toBe('1a45dfa3')
+        const played = await app.evaluate(({ webContents }, { id, base64 }) => webContents.fromId(id)!.executeJavaScript(`(async () => {
+          const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(${JSON.stringify(base64)}), c => c.charCodeAt(0))], { type: 'video/webm' }))
+          const video = document.createElement('video')
+          video.muted = true
+          video.src = url
+          try {
+            const controller = new AbortController()
+            const timer = setTimeout(() => controller.abort(new Error('Recording playback timed out')), 6000)
+            try {
+              await Promise.all([video.play(), new Promise((resolve, reject) => {
+                video.addEventListener('ended', resolve, { once: true })
+                video.addEventListener('error', () => reject(new Error('WebM decode failed')), { once: true })
+                controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true })
+              })])
+            } finally { clearTimeout(timer) }
+            return { ended: video.ended, width: video.videoWidth, elapsed: video.currentTime }
+          } finally { video.pause(); URL.revokeObjectURL(url) }
+        })()`, true), { id: nativeId, base64: videoBytes.toString('base64') })
+        expect(played).toMatchObject({ ended: true, width: expect.any(Number), elapsed: expect.any(Number) })
+        expect(played.width).toBeGreaterThan(0)
+        expect(played.elapsed).toBeGreaterThan(0.2)
         await browser.getByRole('button', { name: 'Discard', exact: true }).click()
       }
       await browser.getByRole('button', { name: 'Annotate page', exact: true }).click()

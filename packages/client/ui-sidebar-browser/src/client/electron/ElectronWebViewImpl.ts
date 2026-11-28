@@ -1,13 +1,14 @@
 /** Electron navigation and guest lifetime, independent from DOM placement. */
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { BrowserAnnotationCapture, BrowserPickedElement, BrowserTabStatus, BrowserViewport, DesktopBrowserBridge, DesktopBrowserLeaseId, DesktopBrowserReservation } from '../../types.ts'
-import type { BrowserRecordingDocumentId, BrowserRecordingFrame, BrowserRecordingIndicators, DesktopBrowserDefaults } from '../../types.ts'
+import type { BrowserRecordingDocumentId, BrowserRecordingFrame, BrowserRecordingIndicators } from '../../types.ts'
 import type { ElectronWebviewPresentation, WebviewElement } from './ElectronWebviewPresentation.ts'
 import { emptyBrowserFrame, type BrowserFrame, type BrowserFrameState, type BrowserLoadError, type BrowserRemoteShareControl } from '../browser/BrowserFrame.ts'
 import type { BrowserPageOptions } from '../browser/BrowserPage.ts'
 import type { WebsiteRequestPage } from '../browser/WebsiteRequestPage.ts'
 import { browserAddressCheckpoint, currentBrowserTarget } from '../browser/BrowserPersistence.ts'
 import { parseBrowserAddress, type BrowserTarget } from '../browser/url.ts'
+import { browserViewportLayout, rotateBrowserViewport, type BrowserDefaults, type BrowserViewportAction } from '../browser/defaults.ts'
 
 interface NavigationEvent extends Event { readonly isMainFrame: boolean }
 interface DocumentNavigationEvent extends NavigationEvent { readonly httpResponseCode: number }
@@ -40,6 +41,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
   private findRequest: number | undefined
   private zoomOverride: number | undefined
   readonly setViewport?: (viewport: BrowserViewport) => void
+  readonly setViewportLayout?: (action: BrowserViewportAction) => void
 
   /**
    * @param options - saved address, persistence and source-tab opening callback.
@@ -47,16 +49,18 @@ export class ElectronWebViewImpl implements BrowserFrame {
    * @param workspace - resolves the storage account once for this frame lifetime.
    * @param presentation - tag and Sidebar placement adapter.
    * @param requests - page-local admission control for its actual native guest.
-   * @param defaults - initial zoom and color scheme for this ordinary tab.
+   * @param defaults - initial zoom, appearance and viewport for this ordinary tab.
    */
   constructor(private readonly options: BrowserPageOptions, private readonly bridge: DesktopBrowserBridge,
     private readonly workspace: (signal: AbortSignal) => Promise<string>,
     private readonly presentation: ElectronWebviewPresentation,
-    private readonly requests?: WebsiteRequestPage, private readonly defaults?: DesktopBrowserDefaults) {
+    private readonly requests?: WebsiteRequestPage, private readonly defaults?: BrowserDefaults) {
     // A saved-profile page has no restorable address: a signed-in address can
     // carry a one-time token, so its navigation is never written.
     this.checkpoint = options.profileId === undefined ? currentBrowserTarget(options.initial) : undefined
+    const viewportLayout = defaults === undefined ? undefined : browserViewportLayout(defaults.viewport, defaults.customDimensions)
     this.store = createSnapshotStore({ ...emptyBrowserFrame(),
+      ...(viewportLayout === undefined ? {} : { viewportLayout }),
       ...(options.profileId === undefined && bridge.captureRecordingFrame !== undefined ? { recordingSupported: true } : {}),
       ...(options.profileId === undefined && bridge.beginRemoteShare !== undefined && bridge.endRemoteShare !== undefined
         ? { remoteShareSupported: true } : {}),
@@ -68,6 +72,16 @@ export class ElectronWebViewImpl implements BrowserFrame {
       if (this.lifetime.signal.aborted) return
       this.viewport = { width: viewport.width, height: viewport.height, scale: viewport.scale }
       this.applyViewport()
+    }
+    if (defaults !== undefined && viewportLayout !== undefined) {
+      this.presentation.setDimensions(viewportLayout.dimensions)
+      this.setViewportLayout = (action) => {
+        const state = this.store.getSnapshot()
+        if (this.lifetime.signal.aborted || state.humanControl !== true || state.viewportLayout === undefined) return
+        const layout = action === 'rotate' ? rotateBrowserViewport(state.viewportLayout) : browserViewportLayout(action, defaults.customDimensions)
+        this.presentation.setDimensions(layout.dimensions)
+        this.store.set({ ...state, viewportLayout: layout })
+      }
     }
   }
 
@@ -431,7 +445,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
       const addressHint = this.pending?.url
       const reservation = this.defaults === undefined ? await this.bridge.acquire(this.workspaceKey, addressHint)
         : await this.bridge.acquire(this.workspaceKey, addressHint, {
-          ...this.defaults, zoomFactor: this.zoomOverride ?? this.defaults.zoomFactor,
+          appearance: this.defaults.appearance, zoomFactor: this.zoomOverride ?? this.defaults.zoomFactor,
         })
       // The awaited reservation does not preserve the signal's earlier state.
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition

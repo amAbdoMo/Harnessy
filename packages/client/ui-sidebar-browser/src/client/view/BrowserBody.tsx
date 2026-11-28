@@ -20,7 +20,7 @@ import { openResponsiveTabParams, type BrowserResponsiveInjected } from '../resp
 import type { BrowserInjected } from '../browser/BrowserController.ts'
 import { emptyBrowserFrame } from '../browser/BrowserFrame.ts'
 import { currentBrowserTarget } from '../browser/BrowserPersistence.ts'
-import { readBrowserDefaults } from '../browser/defaults.ts'
+import { readBrowserDefaults, type BrowserViewportAction } from '../browser/defaults.ts'
 import { browserAddressSubmission } from '../browser/search.ts'
 import type { BrowserStore } from '../browser/store.ts'
 import { BrowserProfileBar } from './BrowserProfileBar.tsx'
@@ -33,7 +33,7 @@ import { BrowserPageActions, type BrowserPageCommand } from './BrowserPageAction
 import { BrowserResponsiveBody } from './BrowserResponsiveBody.tsx'
 import { BrowserCaptureBar, BrowserShareBar } from './BrowserCaptureBar.tsx'
 import { canRecordBrowser, useBrowserRecording } from './useBrowserRecording.ts'
-import { BrowserRecordingSettings, readBrowserRecordingSettings } from './BrowserRecordingSettings.tsx'
+import { readBrowserRecordingSettings } from './BrowserRecordingSettings.tsx'
 import { useBrowserShare } from './useBrowserShare.ts'
 import type {} from './BrowserProfilePicker.tsx'
 import css from './Browser.module.css'
@@ -114,7 +114,6 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
   const [takeoverFailed, setTakeoverFailed] = useState(false)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [findPage, setFindPage] = useState<string>()
-  const [recordingSettingsOpen, setRecordingSettingsOpen] = useState(false)
   const findInput = useRef<HTMLInputElement>(null)
   const actionsTrigger = useRef<HTMLButtonElement>(null)
   const annotationTrigger = useRef<HTMLButtonElement>(null)
@@ -185,6 +184,9 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
   const share = useBrowserShare(frame.phoneShareSupported === true || frame.remoteShareSupported === true ? visiblePageKey : undefined)
   const recordingBusy = recording.state?.phase === 'starting' || recording.state?.phase === 'recording' || recording.state?.phase === 'finishing'
   const sharingBusy = share.state?.phase === 'sharing' || share.state?.phase === 'starting'
+  const viewport = findAvailable && !recordingBusy && !sharingBusy && frame.viewportLayout !== undefined
+    ? { layout: frame.viewportLayout, set: (action: BrowserViewportAction) => { props.setViewportLayout(tab.id, action) } }
+    : undefined
   const commands: BrowserPageCommand[] = []
   if (findAvailable && frame.devToolsAvailable === true) {
     commands.push({ id: 'devtools', label: t('page.devTools'), run: () => props.openDevTools(tab.id) })
@@ -199,7 +201,6 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
           Number(frameRate), t('recording.settings.maskedKey'),
         )
       } })
-    commands.push({ id: 'recording-settings', label: t('recording.settings'), run: () => { setRecordingSettingsOpen(true) } })
   }
   if (findAvailable && !sharingBusy && !recordingBusy) {
     if (frame.phoneShareSupported === true) commands.push({ id: 'phone-share', label: t('share.phoneStart'),
@@ -291,12 +292,10 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
             find={findAvailable ? openFind : undefined}
             responsivePreview={responsivePreview}
             hardReload={() => { hardReload(tab.id) }} capture={() => props.capture(tab.id)}
-            addFeedback={props.addFeedback} zoom={zoom} commands={commands} trigger={actionsTrigger} t={t} />}
+            addFeedback={props.addFeedback} zoom={zoom} viewport={viewport} commands={commands} trigger={actionsTrigger} t={t} />}
         </form>
         {findOpen && <BrowserFindBar tabId={tab.id} input={findInput} findInPage={findInPage}
           result={frame.findResult} onClose={closeFind} t={t} />}
-        {recordingSettingsOpen && recordingPageKey !== undefined && <BrowserRecordingSettings t={t}
-          close={() => { setRecordingSettingsOpen(false) }} />}
         {recordingPageKey !== undefined && recording.state !== undefined && <BrowserCaptureBar recording={recording} t={t} />}
         {visiblePageKey !== undefined && share.state !== undefined && <BrowserShareBar share={share} t={t} />}
         {profileId !== undefined && profiles === undefined && <p className={css.profileNotice}>{t('profiles.desktopOnly')}</p>}

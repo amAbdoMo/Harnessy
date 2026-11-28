@@ -1,6 +1,6 @@
 /** Local preferences for native browser recordings. */
 import { useId, useState, type ReactNode } from 'react'
-import { Button, Checkbox, Modal, Select } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Checkbox, Select } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { BrowserRecordingIndicators } from '../../types.ts'
 import css from './Browser.module.css'
@@ -28,38 +28,36 @@ export function readBrowserRecordingSettings(): BrowserRecordingSettingsValue {
   return DEFAULT_SETTINGS
 }
 
-/** @param props - locale and dialog close action. @returns Recording preference form. */
-export function BrowserRecordingSettings({ t, close }: PropsLocale<'sidebarBrowser'> & { readonly close: () => void }): ReactNode {
-  const [draft, setDraft] = useState(readBrowserRecordingSettings)
+/** @param props - recording preference copy. @returns the settings for the next recording. */
+export function BrowserRecordingSettings({ t }: Pick<PropsLocale<'sidebarBrowser'>, 't'>): ReactNode {
+  const [settings, setSettings] = useState(readBrowserRecordingSettings)
   const [failed, setFailed] = useState(false)
-  const frameRateId = useId()
-  const save = (): void => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(draft)) }
+  const id = useId()
+  const save = (next: BrowserRecordingSettingsValue): void => {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)) }
     catch (_error: unknown) { setFailed(true); return }
-    close()
+    setSettings(next)
+    setFailed(false)
   }
-  return <Modal open title={t('recording.settings')} onClose={close} closeLabel={t('close')} footer={<>
-    <Button variant="outline" onClick={close}>{t('cancel')}</Button>
-    <Button variant="primary" onClick={save}>{t('recording.settings.save')}</Button>
-  </>}>
-    <div className={css.profileForm}>
-      <div className={css.profileField}>
-        <label className={css.profileFieldLabel} htmlFor={frameRateId}>{t('recording.settings.frameRate')}</label>
-        <Select id={frameRateId} value={draft.frameRate}
-          options={FRAME_RATES.map(rate => ({ value: rate, label: t('recording.settings.fps', { rate }) }))}
-          onChange={(value) => {
-            const frameRate = FRAME_RATES.find(rate => rate === value)
-            if (frameRate !== undefined) setDraft(previous => ({ ...previous, frameRate }))
-          }} />
-      </div>
-      <Checkbox checked={draft.clicks} label={t('recording.settings.clicks')}
-        onChange={(clicks) => { setDraft(previous => ({ ...previous, clicks })) }} />
-      <div className={css.profileField}>
-        <Checkbox checked={draft.keys} label={t('recording.settings.keys')}
-          onChange={(keys) => { setDraft(previous => ({ ...previous, keys })) }} />
-        <span className={css.profileFieldHint}>{t('recording.settings.keyHint')}</span>
-      </div>
-      {failed && <span className={css.profileFieldError} role="alert">{t('recording.settings.saveFailed')}</span>}
+  return <section className={css.profileField} aria-labelledby={`${id}-heading`}>
+    <h3 id={`${id}-heading`} className={css.defaultsHeading}>{t('recording.settings')}</h3>
+    <span className={css.profileFieldHint}>{t('recording.settings.hint')}</span>
+    <div className={css.profileField}>
+      <label className={css.profileFieldLabel} htmlFor={`${id}-frame-rate`}>{t('recording.settings.frameRate')}</label>
+      <Select id={`${id}-frame-rate`} value={settings.frameRate}
+        options={FRAME_RATES.map(rate => ({ value: rate, label: t('recording.settings.fps', { rate }) }))}
+        onChange={(value) => {
+          const frameRate = FRAME_RATES.find(rate => rate === value)
+          if (frameRate !== undefined) save({ ...settings, frameRate })
+        }} />
     </div>
-  </Modal>
+    <Checkbox checked={settings.clicks} label={t('recording.settings.clicks')}
+      onChange={(clicks) => { save({ ...settings, clicks }) }} />
+    <div className={css.profileField}>
+      <Checkbox checked={settings.keys} label={t('recording.settings.keys')}
+        onChange={(keys) => { save({ ...settings, keys }) }} />
+      <span className={css.profileFieldHint}>{t('recording.settings.keyHint')}</span>
+    </div>
+    {failed && <span className={css.profileFieldError} role="alert">{t('recording.settings.saveFailed')}</span>}
+  </section>
 }

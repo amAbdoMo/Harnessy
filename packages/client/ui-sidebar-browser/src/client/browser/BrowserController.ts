@@ -4,6 +4,7 @@ import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { BrowserAnnotationCapture, BrowserPickedElement, BrowserTabStatus, DesktopWebsiteProfileId, DesktopWebsiteRequestId } from '../../types.ts'
 import type { BrowserRecordingDocumentId, BrowserRecordingFrame, BrowserRecordingIndicators } from '../../types.ts'
+import type { BrowserViewportAction } from './defaults.ts'
 import type { WebsiteRequestPageState } from './WebsiteRequestPage.ts'
 import type { BrowserFrameState, BrowserRemoteShareControl } from './BrowserFrame.ts'
 import type { BrowserPage, BrowserPageFactory } from './BrowserPage.ts'
@@ -241,6 +242,11 @@ export class BrowserController implements HostObservable<BrowserControllerState>
     return this.page.frame.setZoom(factor)
   }
 
+  /** @param action - preset selection or rotation for the mounted ordinary tab. */
+  setViewportLayout(action: BrowserViewportAction): void {
+    if (!this.disposed) this.page.frame.setViewportLayout?.(action)
+  }
+
   /**
    * Open the native inspector for this page.
    * @returns after dispatch or rejection by the native browser.
@@ -391,6 +397,8 @@ export interface BrowserTabControllers {
   reopenAddress(tabId: TabId): string | undefined
   /** @param tabId - owning tab. @param factor - zoom from 0.5 to 3. @returns after native acknowledgement. */
   setZoom(tabId: TabId, factor: number): Promise<void>
+  /** @param tabId - owning ordinary tab. @param action - preset selection or rotation. */
+  setViewportLayout(tabId: TabId, action: BrowserViewportAction): void
   /** @param tabId - owning ordinary tab. @returns after native inspector dispatch. */
   openDevTools(tabId: TabId): Promise<void>
   /** @param tabId - owning tab. @param enabled - provider's optional sandbox control. */
@@ -507,6 +515,7 @@ export function createBrowserControllers(actions: BoundActions<BrowserStore>, cr
     findInPage: (id, query, forward) => { controller(id)?.findInPage(query, forward) },
     reopenAddress: id => controller(id)?.reopenAddress(),
     setZoom: (id, factor) => controller(id)?.setZoom(factor) ?? Promise.reject(new Error('Browser tab unavailable')),
+    setViewportLayout: (id, action) => { controller(id)?.setViewportLayout(action) },
     openDevTools: id => controller(id)?.openDevTools() ?? Promise.reject(new Error('Browser tab unavailable')),
     setSandbox: (id, enabled) => { controller(id)?.setSandbox(enabled) },
   }

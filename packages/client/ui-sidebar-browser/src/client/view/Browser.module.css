@@ -292,6 +292,10 @@
   outline: 1px solid var(--dsw-alias-border-l2);
 }
 
+.fillingViewport {
+  display: contents;
+}
+
 .fixedViewportGuest {
   position: absolute;
   inset: 0 auto auto 0;

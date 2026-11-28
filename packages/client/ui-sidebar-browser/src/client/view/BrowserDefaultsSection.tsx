@@ -2,16 +2,15 @@
 import { useId, useState, type ReactNode } from 'react'
 import { Button, Input, Select, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
-import { BROWSER_APPEARANCES, BROWSER_DIMENSION_BOUNDS, BROWSER_VIEWPORTS, browserDimension,
+import { BROWSER_APPEARANCES, BROWSER_DIMENSION_BOUNDS, BROWSER_VIEWPORT_PRESETS, browserDimension,
   readBrowserDefaults, saveBrowserDefaults, ZOOM_PRESETS, type BrowserDefaults } from '../browser/defaults.ts'
 import { BROWSER_SEARCH_ENGINES } from '../browser/search.ts'
 import type { BrowserInjected } from '../browser/BrowserController.ts'
 import type { WorkspaceSource } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { BrowserProjectAccessBridge } from '../../types.ts'
 import { BrowserProjectAccess } from './BrowserProjectAccess.tsx'
+import { BrowserRecordingSettings } from './BrowserRecordingSettings.tsx'
 import css from './Browser.module.css'
-
-const viewportChoices = Object.keys(BROWSER_VIEWPORTS) as BrowserDefaults['viewport'][]
 
 /** Profile catalog and refresh command for the default-profile picker. */
 export type BrowserDefaultsInjected = Pick<BrowserInjected, 'hooks'> & {
@@ -73,9 +72,9 @@ export function BrowserDefaultsSection({ t, useWebsiteProfiles, reloadProfiles, 
     <div className={css.profileField}>
       <label className={css.profileFieldLabel} htmlFor={`${id}-viewport`}>{t('defaults.viewport')}</label>
       <Select id={`${id}-viewport`} value={defaults.viewport}
-        options={viewportChoices.map(value => ({ value, label: t(`defaults.viewport.${value}`) }))}
+        options={BROWSER_VIEWPORT_PRESETS.map(value => ({ value, label: t(`defaults.viewport.${value}`) }))}
         onChange={(value) => {
-          const viewport = viewportChoices.find(choice => choice === value)
+          const viewport = BROWSER_VIEWPORT_PRESETS.find(choice => choice === value)
           if (viewport !== undefined) save({ ...defaults, viewport })
         }} />
     </div>
@@ -131,6 +130,7 @@ export function BrowserDefaultsSection({ t, useWebsiteProfiles, reloadProfiles, 
       <span className={css.profileFieldHint}>{t('defaults.autoShowFloatingPreviewHint')}</span>
     </div>
     {failed && <span className={css.profileFieldError} role="alert">{t('defaults.saveFailed')}</span>}
+    <BrowserRecordingSettings t={t} />
     {projectAccess !== undefined && projects !== undefined && <BrowserProjectAccess t={t} access={projectAccess} projects={projects} />}
   </section>
 }

@@ -3,6 +3,7 @@ import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { BrowserTarget } from './url.ts'
 import type { BrowserViewport, BrowserAnnotationCapture, BrowserPickedElement, BrowserTabStatus } from '../../types.ts'
 import type { BrowserRecordingDocumentId, BrowserRecordingFrame, BrowserRecordingIndicators } from '../../types.ts'
+import type { BrowserViewportAction, BrowserViewportLayout } from './defaults.ts'
 
 /** A loading failure, optionally carrying the underlying browser's diagnostic. */
 export interface BrowserLoadError {
@@ -21,6 +22,8 @@ export interface BrowserFrameState {
   readonly humanControl?: boolean
   /** Native page zoom. Absent on carriers and pages that do not offer zoom. */
   readonly zoomFactor?: number | undefined
+  /** Viewport available to the human in an ordinary native Browser tab. */
+  readonly viewportLayout?: BrowserViewportLayout
   /** Whether the native carrier allows an ordinary page to open local developer tools. */
   readonly devToolsAvailable?: boolean | undefined
   readonly findResult?: BrowserFindResult | 'failed' | undefined
@@ -59,6 +62,8 @@ export interface BrowserFrame extends HostObservable<BrowserFrameState> {
   readonly findInPage?: (query: string, forward?: boolean) => void
   /** @param factor - native Chromium zoom from 0.5 to 3. @returns after acknowledgement. */
   readonly setZoom?: (factor: number) => Promise<void>
+  /** @param action - preset selection or rotation of the current fixed viewport. */
+  readonly setViewportLayout?: (action: BrowserViewportAction) => void
   /** @returns after native inspector dispatch. */
   readonly openDevTools?: () => Promise<void>
   /** Cancel the currently loading native navigation. */

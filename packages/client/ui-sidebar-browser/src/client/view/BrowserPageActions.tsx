@@ -12,15 +12,15 @@ export interface BrowserPageCommand {
   readonly run: () => void | Promise<void>
 }
 
-import { ZOOM_PRESETS } from '../browser/defaults.ts'
+import { BROWSER_VIEWPORT_PRESETS, ZOOM_PRESETS, type BrowserViewportAction, type BrowserViewportLayout } from '../browser/defaults.ts'
 
 /**
  * Expose secondary actions for a native page.
  * @param props - current visible page and its permitted commands.
  * @returns the action menu and capture status.
  */
-export function BrowserPageActions({ visible, disabled, hasPage, find, responsivePreview, hardReload, capture, addFeedback, zoom, commands,
-  trigger, t }:
+export function BrowserPageActions({ visible, disabled, hasPage, find, responsivePreview, hardReload, capture, addFeedback,
+  zoom, viewport, commands, trigger, t }:
   PropsLocale<'sidebarBrowser'> & {
     readonly visible: boolean
     readonly disabled: boolean
@@ -31,16 +31,17 @@ export function BrowserPageActions({ visible, disabled, hasPage, find, responsiv
     readonly capture: () => Promise<BrowserAnnotationCapture>
     readonly addFeedback: (file: File, text: string) => boolean
     readonly zoom: { readonly factor: number; readonly set: (factor: number) => Promise<void> } | undefined
+    readonly viewport: { readonly layout: BrowserViewportLayout; readonly set: (action: BrowserViewportAction) => void } | undefined
     readonly commands: readonly BrowserPageCommand[]
     readonly trigger: RefObject<HTMLButtonElement>
   }): ReactNode {
   const [open, setOpen] = useState(false)
-  const [zoomOpen, setZoomOpen] = useState(false)
+  const [submenu, setSubmenu] = useState<'zoom' | 'viewport'>()
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<'screenshot.failed' | 'page.commandFailed'>()
   const generation = useRef(0)
   const enabled = visible && !disabled
-  const closeMenu = (): void => { setOpen(false); setZoomOpen(false) }
+  const closeMenu = (): void => { setOpen(false); setSubmenu(undefined) }
   useLayoutEffect(() => {
     if (!visible) {
       closeMenu()
@@ -71,6 +72,10 @@ export function BrowserPageActions({ visible, disabled, hasPage, find, responsiv
     label: t('page.zoom.percent', { percent }),
     run: () => zoom.set(percent / 100),
   }))
+  const viewportCommands: readonly BrowserPageCommand[] = viewport === undefined ? [] : BROWSER_VIEWPORT_PRESETS.map(preset => ({
+    id: `viewport-${preset}`, label: t(`defaults.viewport.${preset}`), run: () => { viewport.set(preset) },
+  }))
+  const canRotate = viewport?.layout.dimensions !== undefined
   const runCommand = async (run: BrowserPageCommand['run']): Promise<void> => {
     const current = generation.current
     setFailure(undefined)
@@ -80,28 +85,34 @@ export function BrowserPageActions({ visible, disabled, hasPage, find, responsiv
     }
   }
   return <>
-    <Menu portal compact align="end" open={enabled && open} autoFocus={zoomOpen}
+    <Menu portal compact align="end" open={enabled && open} autoFocus={submenu !== undefined}
       anchor={<Tooltip label={t('page.actions')} side="bottom">
         <button type="button" className={css.tool} ref={trigger} aria-label={t('page.actions')} aria-haspopup="menu"
           aria-expanded={enabled && open} disabled={!enabled} onClick={() => { if (open) closeMenu(); else setOpen(true) }}>
           <IconEllipsisOutlineRegular size={14} />
         </button>
       </Tooltip>}
-      selectedId={zoomOpen && zoom !== undefined ? `zoom-${Math.round(zoom.factor * 100)}` : undefined}
-      items={zoomOpen && zoom !== undefined ? [
+      selectedId={submenu === 'zoom' && zoom !== undefined ? `zoom-${Math.round(zoom.factor * 100)}`
+        : submenu === 'viewport' && viewport !== undefined ? `viewport-${viewport.layout.preset}` : undefined}
+      items={submenu === 'zoom' && zoom !== undefined ? [
         { id: 'actions-back', label: t('back') }, ...zoomCommands.map(({ id, label }) => ({ id, label })),
+      ] : submenu === 'viewport' && viewport !== undefined ? [
+        { id: 'actions-back', label: t('back') },
+        ...viewportCommands.map(({ id, label }) => ({ id, label })),
+        { id: 'viewport-rotate', label: t('page.viewport.rotate'), disabled: !canRotate },
       ] : [
         ...(find === undefined ? [] : [{ id: 'find', label: t('find.label') }]),
         { id: 'hard-reload', label: t('reload.hard'), disabled: !hasPage || busy },
         { id: 'screenshot', label: t('screenshot.add'), disabled: !hasPage || busy },
         ...(responsivePreview === undefined ? [] : [{ id: 'responsive', label: t('page.responsive'), disabled: !hasPage }]),
         ...(zoom === undefined ? [] : [{ id: 'zoom', label: t('page.zoom', { percent: Math.round(zoom.factor * 100) }) }]),
+        ...(viewport === undefined ? [] : [{ id: 'viewport', label: t('defaults.viewport') }]),
         ...commands.map(({ id, label }) => ({ id, label })),
       ]}
       onClose={closeMenu} onSelect={(id) => {
-        if (id === 'zoom' || id === 'actions-back') {
+        if (id === 'zoom' || id === 'viewport' || id === 'actions-back') {
           if (id === 'actions-back') trigger.current?.focus()
-          setZoomOpen(id === 'zoom')
+          setSubmenu(id === 'actions-back' ? undefined : id)
           return
         }
         closeMenu()
@@ -109,8 +120,10 @@ export function BrowserPageActions({ visible, disabled, hasPage, find, responsiv
         else if (id === 'hard-reload') hardReload()
         else if (id === 'screenshot') void takeScreenshot()
         else if (id === 'responsive') responsivePreview?.()
+        else if (id === 'viewport-rotate' && canRotate) viewport?.set('rotate')
         else {
           const command = commands.find(item => item.id === id) ?? zoomCommands.find(item => item.id === id)
+            ?? viewportCommands.find(item => item.id === id)
           if (command !== undefined) void runCommand(command.run)
         }
       }} />

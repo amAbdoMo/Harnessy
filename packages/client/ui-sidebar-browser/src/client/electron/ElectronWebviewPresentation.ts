@@ -1,6 +1,7 @@
 /** Electron tag DOM inside a Sidebar-owned, stable content container. */
 import type { DesktopBrowserReservation } from '../../types.ts'
 import type { BrowserPresentation } from '../view/BrowserPresentation.ts'
+import type { BrowserDimensions } from '../browser/defaults.ts'
 import css from '../view/Browser.module.css'
 
 /** The Electron tag API used by its navigation provider. */
@@ -32,9 +33,9 @@ export class ElectronWebviewPresentation implements BrowserPresentation {
   private host: HTMLElement | undefined
   private fit: ResizeObserver | undefined
   private viewportBox: HTMLElement | undefined
+  private dimensions: BrowserDimensions | null | undefined
 
-  constructor(private readonly events: ElectronPresentationEvents,
-    private readonly dimensions?: { readonly width: number; readonly height: number }) {}
+  constructor(private readonly events: ElectronPresentationEvents) {}
 
   /** @param viewportId - committed content container. @returns ends attachment and releases its guest. */
   mount(viewportId: string): () => void {
@@ -76,28 +77,47 @@ export class ElectronWebviewPresentation implements BrowserPresentation {
     this.clear()
     this.element = element
     const host = this.host
-    const dimensions = this.dimensions
-    if (dimensions === undefined) { host.append(element); return }
+    if (this.dimensions === undefined) { host.append(element); return }
     const box = document.createElement('div')
-    box.className = css.fixedViewport as string
-    element.classList.add(css.fixedViewportGuest as string)
-    element.style.width = `${dimensions.width}px`
-    element.style.height = `${dimensions.height}px`
-    const fit = (width: number, height: number): void => {
-      if (width === 0 || height === 0) return
-      const scale = Math.min(1, width / dimensions.width, height / dimensions.height)
-      box.style.width = `${dimensions.width * scale}px`
-      box.style.height = `${dimensions.height * scale}px`
-      element.style.transform = `scale(${scale})`
-    }
-    fit(host.clientWidth, host.clientHeight)
     box.append(element)
-    host.append(box)
     this.viewportBox = box
+    this.updateDimensions()
+    host.append(box)
     this.fit = new ResizeObserver(([entry]) => {
-      if (entry !== undefined && this.viewportBox === box) fit(entry.contentRect.width, entry.contentRect.height)
+      if (entry !== undefined && this.viewportBox === box) this.fitDimensions(entry.contentRect.width, entry.contentRect.height)
     })
     this.fit.observe(host)
+  }
+
+  /** @param dimensions - fixed layout, or undefined for fill. Keep the webview attached. */
+  setDimensions(dimensions: BrowserDimensions | undefined): void {
+    this.dimensions = dimensions ?? null
+    this.updateDimensions()
+  }
+
+  private updateDimensions(): void {
+    const { viewportBox: box, element, host, dimensions } = this
+    if (box === undefined || element === undefined || host === undefined) return
+    const fixed = dimensions != null
+    box.className = fixed ? css.fixedViewport as string : css.fillingViewport as string
+    element.classList.toggle(css.fixedViewportGuest as string, fixed)
+    element.style.width = fixed ? `${dimensions.width}px` : ''
+    element.style.height = fixed ? `${dimensions.height}px` : ''
+    if (fixed) this.fitDimensions(host.clientWidth, host.clientHeight)
+    else {
+      box.style.width = ''
+      box.style.height = ''
+      element.style.transform = ''
+    }
+  }
+
+  private fitDimensions(width: number, height: number): void {
+    const { viewportBox: box, element, dimensions } = this
+    if (box === undefined || element === undefined || dimensions == null || width === 0 || height === 0) return
+    const scale = Math.min(1, width / dimensions.width, height / dimensions.height)
+    box.style.width = `${dimensions.width * scale}px`
+    box.style.height = `${dimensions.height * scale}px`
+    element.style.transform = `scale(${scale})`
   }
 
   /**

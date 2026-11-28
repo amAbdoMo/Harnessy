@@ -24,9 +24,24 @@ export const BROWSER_DIMENSION_BOUNDS = { min: 240, max: 2560 } as const
 /** Width and height at 100% page zoom. */
 export interface BrowserDimensions { readonly width: number; readonly height: number }
 
+/** One viewport preset supported in Desktop Settings and the live tab. */
+export type BrowserViewportPreset = keyof typeof BROWSER_VIEWPORTS
+
+/** Viewport choices in menu order. */
+export const BROWSER_VIEWPORT_PRESETS = Object.keys(BROWSER_VIEWPORTS) as BrowserViewportPreset[]
+
+/** Live viewport choice at 100% zoom. Fill adapts to the available panel. */
+export interface BrowserViewportLayout {
+  readonly preset: BrowserViewportPreset
+  readonly dimensions: BrowserDimensions | undefined
+}
+
+/** One change to the live viewport. */
+export type BrowserViewportAction = BrowserViewportPreset | 'rotate'
+
 /** Browser defaults saved by Settings and captured when a tab is created. */
 export interface BrowserDefaults extends DesktopBrowserDefaults {
-  readonly viewport: keyof typeof BROWSER_VIEWPORTS
+  readonly viewport: BrowserViewportPreset
   readonly customDimensions: BrowserDimensions
   readonly searchEngine: BrowserSearchEngine
   readonly profileId: DesktopWebsiteProfileId | undefined
@@ -53,12 +68,24 @@ export function browserDimension(value: unknown): number | undefined {
 }
 
 /**
- * Resolve the starting viewport.
- * @param defaults - tab creation settings.
- * @returns the fixed dimensions, if selected.
+ * Resolve a preset using the custom size saved when the tab opened.
+ * @param preset - selected viewport.
+ * @param custom - custom size in desktop pixels.
+ * @returns dimensions and the corresponding viewport selection.
  */
-export function browserViewportDimensions(defaults: BrowserDefaults): BrowserDimensions | undefined {
-  return defaults.viewport === 'custom' ? defaults.customDimensions : BROWSER_VIEWPORTS[defaults.viewport]
+export function browserViewportLayout(preset: BrowserViewportPreset, custom: BrowserDimensions): BrowserViewportLayout {
+  return { preset, dimensions: preset === 'custom' ? custom : BROWSER_VIEWPORTS[preset] }
+}
+
+const ROTATED_PRESET = {
+  fill: 'fill', custom: 'custom', phone: 'phoneLandscape', phoneLandscape: 'phone', tablet: 'tabletLandscape', tabletLandscape: 'tablet',
+} as const satisfies Record<BrowserViewportPreset, BrowserViewportPreset>
+
+/** @param layout - current viewport. @returns the transposed viewport, with fill unchanged. */
+export function rotateBrowserViewport(layout: BrowserViewportLayout): BrowserViewportLayout {
+  const { dimensions } = layout
+  if (dimensions === undefined) return layout
+  return { preset: ROTATED_PRESET[layout.preset], dimensions: { width: dimensions.height, height: dimensions.width } }
 }
 
 /**
