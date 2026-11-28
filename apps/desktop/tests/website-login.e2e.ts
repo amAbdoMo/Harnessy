@@ -936,12 +936,12 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         await page.mouse.move(x, y)
         await page.mouse.down()
         try {
-          await page.mouse.move(x + (axis === 'width' ? 28 : 0), y + (axis === 'height' ? 28 : 0), { steps: 4 })
+          await page.mouse.move(x - (axis === 'width' ? 28 : 0), y - (axis === 'height' ? 28 : 0), { steps: 4 })
           await verify()
         } finally { await page.mouse.up() }
       }
       await drag(resizeRight, 'width', async () => {
-        await expect.poll(async () => (await guestViewport()).width).toBeGreaterThan(800)
+        await expect.poll(async () => (await guestViewport()).width).toBeLessThan(800)
         expect(await guestViewport()).toMatchObject({ height: 600, state: 'kept' })
       })
       await liveWidth.fill('800')
@@ -954,7 +954,7 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
       await liveWidth.press('Enter')
       await expect.poll(guestViewport).toMatchObject({ width: 880, height: 660, state: 'kept' })
       await drag(resizeCorner, 'height', async () => {
-        await expect.poll(async () => (await guestViewport()).height).toBeGreaterThan(660)
+        await expect.poll(async () => (await guestViewport()).height).toBeLessThan(660)
         const resized = await guestViewport()
         expect(Math.abs(resized.width - resized.height * 4 / 3)).toBeLessThanOrEqual(1)
         expect(resized.state).toBe('kept')
