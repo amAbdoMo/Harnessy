@@ -832,7 +832,7 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
     env.DEEPSEEK_API_KEY = 'fixture-key-not-an-external-credential'
     const website = createServer((_request, response) => {
       response.setHeader('content-type', 'text/html; charset=utf-8')
-      response.end('<!doctype html><title>Browser preferences fixture</title>')
+      response.end('<!doctype html><title>Browser preferences fixture</title><textarea aria-label="Draft"></textarea>')
     })
     let origin = ''
     const model = websiteModelFixture('ask', () => `[Open in Harnessy](${origin}/inside) · [Open in system browser](${origin}/outside)`)
@@ -966,6 +966,33 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
       expect(await activeBrowserGuest(page)).toBe(guest)
       await openViewport('Fill panel')
       await viewportControls.waitFor({ state: 'hidden' })
+
+      await desktop.evaluate(({ webContents }, id) => webContents.fromId(id)!.executeJavaScript(
+        'document.querySelector("textarea").value = "Unsaved preview draft"',
+      ), guest)
+      await page.getByRole('button', { name: 'Page actions', exact: true }).click()
+      const [popout] = await Promise.all([
+        desktop.waitForEvent('window'),
+        page.getByRole('menuitem', { name: 'Open separate preview window', exact: true }).click(),
+      ])
+      await expect.poll(() => popout.title()).toBe('Browser preview')
+      const detachedStatus = page.getByText('Preview is in a separate window', { exact: true })
+      await detachedStatus.waitFor({ state: 'visible' })
+      const preview = popout.getByRole('img', { name: 'Browser preview' })
+      await expect.poll(() => preview.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0)
+      const firstFrame = await preview.getAttribute('src')
+      expect(firstFrame?.startsWith('data:image/jpeg;base64,')).toBe(true)
+      await desktop.evaluate(({ webContents }, id) => webContents.fromId(id)!.executeJavaScript(
+        'document.documentElement.style.backgroundColor = "teal"',
+      ), guest)
+      await expect.poll(async () => (await preview.getAttribute('src')) !== firstFrame).toBe(true)
+      await popout.getByRole('link', { name: 'Dock preview', exact: true }).click()
+      await expect.poll(() => popout.isClosed()).toBe(true)
+      await detachedStatus.waitFor({ state: 'hidden' })
+      expect(await activeBrowserGuest(page)).toBe(guest)
+      expect(await desktop.evaluate(({ webContents }, id) => webContents.fromId(id)!.executeJavaScript(
+        '({ address: location.href, draft: document.querySelector("textarea").value, state: window.fixtureState })',
+      ), guest)).toEqual({ address: `${origin}/inside`, draft: 'Unsaved preview draft', state: 'kept' })
 
       const collapse = page.getByRole('button', { name: 'Collapse right sidebar', exact: true })
       const floatingBrowser = page.locator('[data-dockkit-float]').filter({ has: page.locator('webview[data-sidebar-browser-frame]') })

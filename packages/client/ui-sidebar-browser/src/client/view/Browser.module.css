@@ -337,6 +337,19 @@
   pointer-events: none;
 }
 
+.popoutPlaceholder {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+  text-align: center;
+  background: var(--dsw-alias-bg-base);
+}
+
 .restore {
   position: absolute;
   inset: 0;

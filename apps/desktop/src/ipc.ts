@@ -27,6 +27,8 @@ export const DESKTOP_IPC = {
   browserBind: 'dsh-desktop:browser-bind',
   browserControl: 'dsh-desktop:browser-control',
   browserStatus: 'dsh-desktop:browser-status',
+  browserSetPopout: 'dsh-desktop:browser-set-popout',
+  browserPopoutChanged: 'dsh-desktop:browser-popout-changed',
   browserProjectAccessList: 'dsh-desktop:browser-project-access-list',
   browserProjectAccessSet: 'dsh-desktop:browser-project-access-set',
   browserSetZoom: 'dsh-desktop:browser-set-zoom',

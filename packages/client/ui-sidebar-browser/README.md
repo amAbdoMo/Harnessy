@@ -62,6 +62,8 @@ Choose **Search engine** for text searches from the ordinary Desktop address bar
 
 **Auto-show floating preview** is on by default in **Settings → Browser** on Desktop. Agent-opened tabs appear in a floating panel over the chat. Collapsing the right sidebar moves its active Browser tab to a floating panel. Use the panel’s dock button to return the page to the sidebar. Turn the setting off to open agent tabs in the sidebar and collapse it without floating the active tab.
 
+On Windows, choose **Page actions → Open separate preview window** in an ordinary tab you control. The view-only window can be resized and stays above other windows. Select **Dock preview** or close the window to return to the same loaded page. Closing the tab also closes its preview.
+
 Under **Settings → Browser → Agent browser access**, select a project and turn **Allow agent browser access** on or off. Projects start with access on. Turning it off blocks the built-in Browser tools for that project’s chats immediately, including opening tabs, clicking, reading pages and taking screenshots. You can still browse the same tabs manually. The choice saves on this installation and follows the project when it is renamed.
 
 Choose **Default browser profile** in **Settings → Browser** to use its storage when you select **Browser** in the right-sidebar guide or press the new-browser shortcut. The tab opens at the profile’s starting page if it has one. Choose **No default profile** to open a blank ordinary tab. The preference saves on this desktop and is used for new tabs after a restart. Chat links and browser actions with an explicit address or account use their supplied navigation.

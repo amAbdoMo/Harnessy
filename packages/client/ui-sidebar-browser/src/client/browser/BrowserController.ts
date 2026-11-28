@@ -264,6 +264,16 @@ export class BrowserController implements HostObservable<BrowserControllerState>
   }
 
   /**
+   * Toggle the existing tab's local preview.
+   * @param open - open or dock.
+   * @returns after native dispatch.
+   */
+  setPopout(open: boolean): Promise<void> {
+    if (this.disposed || this.page.frame.setPopout === undefined) return Promise.reject(new Error('Browser preview window unavailable'))
+    return this.page.frame.setPopout(open)
+  }
+
+  /**
    * Apply the optional embedding-sandbox control; unsupported providers remain unchanged.
    * @param enabled - whether to enforce the provider's embedding sandbox.
    */
@@ -410,6 +420,8 @@ export interface BrowserTabControllers {
   setViewportLayout(tabId: TabId, action: BrowserViewportAction): void
   /** @param tabId - owning ordinary tab. @returns after native inspector dispatch. */
   openDevTools(tabId: TabId): Promise<void>
+  /** @param tabId - owning ordinary tab. @param open - open or dock the preview. @returns after native dispatch. */
+  setPopout(tabId: TabId, open: boolean): Promise<void>
   /** @param tabId - owning tab. @param enabled - provider's optional sandbox control. */
   setSandbox(tabId: TabId, enabled: boolean): void
 }
@@ -526,6 +538,7 @@ export function createBrowserControllers(actions: BoundActions<BrowserStore>, cr
     setZoom: (id, factor) => controller(id)?.setZoom(factor) ?? Promise.reject(new Error('Browser tab unavailable')),
     setViewportLayout: (id, action) => { controller(id)?.setViewportLayout(action) },
     openDevTools: id => controller(id)?.openDevTools() ?? Promise.reject(new Error('Browser tab unavailable')),
+    setPopout: (id, open) => controller(id)?.setPopout(open) ?? Promise.reject(new Error('Browser tab unavailable')),
     setSandbox: (id, enabled) => { controller(id)?.setSandbox(enabled) },
   }
 }

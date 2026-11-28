@@ -1,6 +1,9 @@
 /** Typed English and Chinese copy owned by the Electron shell. */
 
 export const en = {
+  browserPopoutTitle: 'Browser preview',
+  browserPopoutDock: 'Dock preview',
+  browserPopoutWaiting: 'Waiting for the page…',
   browserCertificateTitle: 'Unverified local device',
   browserCertificateWarning: 'This device’s certificate issuer cannot be verified or its name does not match this address. An attacker could impersonate the device. Continue only if you recognize the device, have verified its fingerprint, and trust this network.',
   browserCertificateDetail: 'Device: {origin}\nCertificate fingerprint: {fingerprint}\n\nAcceptance stays in this isolated device tab until it closes, including its resources and reloads. It does not install or permanently trust the certificate.',
@@ -198,6 +201,9 @@ export const en = {
 export type DesktopMessages = { readonly [Key in keyof typeof en]: string }
 
 export const zh = {
+  browserPopoutTitle: '浏览器预览',
+  browserPopoutDock: '停靠预览',
+  browserPopoutWaiting: '正在等待页面…',
   browserCertificateTitle: '未经验证的本地设备',
   browserCertificateWarning: '无法验证此设备的证书颁发者，或其名称与此地址不匹配。攻击者可能冒充该设备。只有在认识此设备、已核实其指纹并信任当前网络时才继续',
   browserCertificateDetail: '设备：{origin}\n证书指纹：{fingerprint}\n\n接受证书仅适用于此独立设备标签页关闭前的访问，包括资源加载和重新加载，不会安装或永久信任该证书',

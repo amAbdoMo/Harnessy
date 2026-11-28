@@ -26,6 +26,8 @@ export interface BrowserFrameState {
   readonly viewportLayout?: BrowserViewportLayout
   /** Whether the native carrier allows an ordinary page to open local developer tools. */
   readonly devToolsAvailable?: boolean | undefined
+  /** Whether the native viewer is open. Absent on tabs without a separate preview. */
+  readonly popoutOpen?: boolean
   readonly findResult?: BrowserFindResult | 'failed' | undefined
   readonly recordingSupported?: boolean
   readonly remoteShareSupported?: boolean
@@ -66,6 +68,8 @@ export interface BrowserFrame extends HostObservable<BrowserFrameState> {
   readonly setViewportLayout?: (action: BrowserViewportAction) => void
   /** @returns after native inspector dispatch. */
   readonly openDevTools?: () => Promise<void>
+  /** @param open - open or dock the local preview. @returns after native dispatch. */
+  readonly setPopout?: (open: boolean) => Promise<void>
   /** Cancel the currently loading native navigation. */
   readonly stopLoading?: () => void
   /** Reload a committed page while bypassing Chromium's HTTP cache. */

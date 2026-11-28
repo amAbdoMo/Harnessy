@@ -74,6 +74,8 @@ export class ElectronWebViewImpl implements BrowserFrame {
       ...(ordinaryTools && bridge.beginPhoneShare !== undefined && bridge.endRemoteShare !== undefined
         ? { phoneShareSupported: true } : {}),
       ...(ordinaryTools && bridge.openDevTools !== undefined ? { devToolsAvailable: true } : {}),
+      ...(ordinaryTools && defaults !== undefined && bridge.setPopout !== undefined && bridge.onPopoutChanged !== undefined
+        ? { popoutOpen: false } : {}),
     })
     if (options.profileId === undefined) this.setViewport = (viewport) => {
       if (this.lifetime.signal.aborted) return
@@ -168,6 +170,12 @@ export class ElectronWebViewImpl implements BrowserFrame {
   openDevTools = async (): Promise<void> => {
     if (this.bridge.openDevTools === undefined) throw new Error('Browser DevTools are unavailable')
     await this.bridge.openDevTools(this.currentLease())
+  }
+
+  /** @param open - open or dock the local preview. @returns after native dispatch. */
+  setPopout = async (open: boolean): Promise<void> => {
+    if (this.bridge.setPopout === undefined) throw new Error('Browser preview window unavailable')
+    await this.bridge.setPopout(this.currentLease(), open)
   }
 
   /** Inspect a human-selected viewport point. @param point - CSS coordinates. @returns bounded element context. */
@@ -399,6 +407,9 @@ export class ElectronWebViewImpl implements BrowserFrame {
         void this.refreshControl().catch((error: unknown) => { if (!signal.aborted) this.commandFailed(error) })
       })
     if (unsubscribeControl !== undefined) signal.addEventListener('abort', unsubscribeControl, { once: true })
+    const unsubscribePopout = this.store.getSnapshot().popoutOpen === undefined ? undefined
+      : this.bridge.onPopoutChanged?.(reservation.lease, (open) => { this.store.set({ ...this.store.getSnapshot(), popoutOpen: open }) })
+    if (unsubscribePopout !== undefined) signal.addEventListener('abort', unsubscribePopout, { once: true })
     element.addEventListener('dom-ready', () => {
       if (this.options.sessionId === undefined || this.bridge.bind === undefined || this.privateBrowsing) {
         this.requests?.bind(binding)
@@ -572,8 +583,9 @@ export class ElectronWebViewImpl implements BrowserFrame {
 
   private dropGuest(): Promise<void> {
     this.findRequest = undefined
-    if (this.store.getSnapshot().findResult !== undefined) {
-      this.store.set({ ...this.store.getSnapshot(), findResult: undefined })
+    const current = this.store.getSnapshot()
+    if (current.findResult !== undefined || current.popoutOpen === true) {
+      this.store.set({ ...current, findResult: undefined, ...(current.popoutOpen === true ? { popoutOpen: false } : {}) })
     }
     this.guestLifetime?.abort()
     this.guestLifetime = undefined

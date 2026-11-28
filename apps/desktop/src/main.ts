@@ -65,6 +65,7 @@ import { DesktopUpdateDialog, type UpdateDialogOptions } from './update-dialog.t
 import { readApplicationDialogTheme } from './application-dialog-theme.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
 import { DesktopBrowserGuests } from './browser-guests.ts'
+import { DesktopBrowserPopout } from './browser-popout.ts'
 import { DesktopBrowserPreview } from './browser-preview.ts'
 import { BrowserProjectAccess, browserProjectId } from './browser-project-access.ts'
 import type { DesktopBrowserLeaseId } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
@@ -606,6 +607,9 @@ async function main(): Promise<void> {
   const browserPreview = new DesktopBrowserPreview(browserGuests, () => mainWindow?.webContents,
     async () => (await websiteProfiles.list()).filter(profile => profile.mcpServerName !== ''),
     project => browserProjectAccess.allows(project))
+  const browserPopout = new DesktopBrowserPopout()
+  const detachBrowserPopout = browserGuests.onInvalidated((owner, lease) => { browserPopout.close(owner, lease) })
+  app.once('will-quit', () => { detachBrowserPopout(); browserPopout.dispose() })
   const devicePreviews = new DesktopDevicePreviews({ window: () => mainWindow, currentHost: () => previewHost,
     guest: (owner, lease) => browserGuests.inspectPreview(owner, lease),
     cancelGuest: (owner, lease, guest) => { browserGuests.cancelPreview(owner, lease, guest) },
@@ -1108,11 +1112,26 @@ async function main(): Promise<void> {
   })
   ipcMain.handle(DESKTOP_IPC.browserControl, (event, lease: DesktopBrowserLeaseId, human: boolean) => {
     assertProductSender(event)
+    if (human === false) browserPopout.close(event.sender, lease)
     return browserPreview.control(event.sender, lease, human)
   })
   ipcMain.handle(DESKTOP_IPC.browserStatus, (event, lease: DesktopBrowserLeaseId) => {
     assertProductSender(event)
     return browserPreview.status(event.sender, lease)
+  })
+  ipcMain.handle(DESKTOP_IPC.browserSetPopout, (event, lease: DesktopBrowserLeaseId, open: unknown) => {
+    assertProductSender(event)
+    if (process.platform !== 'win32' || typeof open !== 'boolean') throw new Error('Unsupported browser preview window request')
+    const owner = event.sender
+    if (!open) { browserPopout.close(owner, lease); return }
+    const guest = browserGuests.inspectRecordingBrowser(owner, lease)
+    if (guest === undefined || !browserGuests.allowsBrowserAddress(guest.getURL())
+      || mainWindow?.isVisible() !== true || mainWindow.isMinimized() || !browserPreview.status(owner, lease).humanControl) {
+      throw new Error('Browser preview window requires a visible tab under human control')
+    }
+    return browserPopout.open({ owner, lease, guest, changed: (visible) => {
+      if (!owner.isDestroyed()) owner.send(DESKTOP_IPC.browserPopoutChanged, lease, visible)
+    } }, locale)
   })
   ipcMain.handle(DESKTOP_IPC.browserSetZoom, (event, lease: DesktopBrowserLeaseId, factor: unknown) => {
     assertProductSender(event)

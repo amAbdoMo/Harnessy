@@ -79,6 +79,17 @@ export function createDesktopBrowserBridge(): DesktopBrowserBridge {
     status: lease => ipcRenderer.invoke(DESKTOP_IPC.browserStatus, lease) as ReturnType<NonNullable<DesktopBrowserBridge['status']>>,
     setZoom: (lease, factor) => ipcRenderer.invoke(DESKTOP_IPC.browserSetZoom, lease, factor) as Promise<number>,
     openDevTools: lease => ipcRenderer.invoke(DESKTOP_IPC.browserOpenDevTools, lease) as Promise<void>,
+    ...(process.platform === 'win32' ? {
+      setPopout: (lease: DesktopBrowserLeaseId, open: boolean) =>
+        ipcRenderer.invoke(DESKTOP_IPC.browserSetPopout, lease, open) as Promise<void>,
+      onPopoutChanged: (lease: DesktopBrowserLeaseId, listener: (open: boolean) => void) => {
+        const receive = (_event: unknown, id: unknown, open: unknown): void => {
+          if (id === lease && typeof open === 'boolean') listener(open)
+        }
+        ipcRenderer.on(DESKTOP_IPC.browserPopoutChanged, receive)
+        return () => { ipcRenderer.removeListener(DESKTOP_IPC.browserPopoutChanged, receive) }
+      },
+    } : {}),
     capture: lease => ipcRenderer.invoke(DESKTOP_IPC.browserCapture, lease) as ReturnType<NonNullable<DesktopBrowserBridge['capture']>>,
     captureRecordingFrame: (lease, url, documentId, indicators) => ipcRenderer.invoke(
       DESKTOP_IPC.browserCaptureRecordingFrame, lease, url, documentId, ...(indicators === undefined ? [] : [indicators]),

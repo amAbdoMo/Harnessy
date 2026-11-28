@@ -199,10 +199,15 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
   const sizing = viewportDimensions === undefined || viewport === undefined ? undefined
     : { dimensions: viewportDimensions, aspectRatio: viewport.layout.aspectRatio, apply: viewport.set, t }
   const commands: BrowserPageCommand[] = []
+  const poppedOut = frame.popoutOpen === true
+  if (poppedOut || (findAvailable && frame.popoutOpen === false && !recordingBusy && !sharingBusy)) {
+    commands.push({ id: 'popout', label: t(poppedOut ? 'page.popout.dock' : 'page.popout.open'),
+      run: () => props.setPopout(tab.id, !poppedOut) })
+  }
   if (findAvailable && frame.devToolsAvailable === true) {
     commands.push({ id: 'devtools', label: t('page.devTools'), run: () => props.openDevTools(tab.id) })
   }
-  if (findAvailable && target !== undefined && frame.recordingSupported === true && !recordingBusy && !sharingBusy
+  if (findAvailable && target !== undefined && frame.recordingSupported === true && !recordingBusy && !sharingBusy && !poppedOut
     && recording.state?.phase !== 'ready' && canRecordBrowser()) {
     commands.push({ id: 'recording', label: t('recording.start'),
       run: () => {
@@ -213,7 +218,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
         )
       } })
   }
-  if (findAvailable && !sharingBusy && !recordingBusy) {
+  if (findAvailable && !sharingBusy && !recordingBusy && !poppedOut) {
     if (frame.phoneShareSupported === true) commands.push({ id: 'phone-share', label: t('share.phoneStart'),
       run: () => share.start(() => props.beginRemoteShare(tab.id, 'phone'), 'phone') })
     if (frame.remoteShareSupported === true) commands.push({ id: 'share', label: t('share.start'),
@@ -300,7 +305,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
                 setViewportControlsOpen(sizing === undefined)
               }}><IconPhoneOutlineRegular size={14} /></button>
           </Tooltip>}
-          {!privateBrowsing && props.addFeedback !== undefined && target !== undefined && <button
+          {!privateBrowsing && !poppedOut && props.addFeedback !== undefined && target !== undefined && <button
             type="button" className={css.tool} ref={annotationTrigger}
             aria-label={t('annotation.title')} title={t('annotation.title')} aria-pressed={feedbackOpen}
             onClick={() => { setFeedbackOpen(true) }}><BrowserAnnotationIcon tool="select" /></button>}
@@ -344,7 +349,9 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
         {failure !== undefined && <div className={css.failure} role="alert">{t(`error.${failure}`)}</div>}
         <div className={css.content} aria-busy={frame.loading}>
           <div id={viewportId} className={sizing === undefined ? css.viewport : `${css.viewport} ${css.resizableViewport}`}
-            aria-label={t('type.label')} ref={(element) => { element?.toggleAttribute('inert', humanAccessBlocked || frame.humanControl === false) }}>
+            aria-label={t('type.label')} ref={(element) => {
+              element?.toggleAttribute('inert', humanAccessBlocked || poppedOut || frame.humanControl === false)
+            }}>
             {sizing !== undefined && <BrowserViewportHandles {...sizing} />}
           </div>
           {frame.humanControl === false && <button type="button" className={css.interactionShield}
@@ -369,6 +376,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
               <div className={css.start}>{t(target === undefined ? 'start' : 'loading')}</div>
             </div>
           )}
+          {poppedOut && <div className={css.popoutPlaceholder} role="status">{t('page.popout.detached')}</div>}
         </div>
         {unknown && <p className={css.limit}>{t('address.unknown')}</p>}
       </div>

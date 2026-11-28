@@ -274,6 +274,10 @@ export interface DesktopBrowserBridge {
   setZoom?(lease: DesktopBrowserLeaseId, factor: number): Promise<number>
   /** @param lease - locally controlled ordinary page. @returns after native inspector dispatch. */
   openDevTools?(lease: DesktopBrowserLeaseId): Promise<void>
+  /** @param lease - attached ordinary guest. @param open - open or dock the preview. @returns after native dispatch. */
+  setPopout?(lease: DesktopBrowserLeaseId, open: boolean): Promise<void>
+  /** @param lease - source guest. @param listener - viewer visibility change. @returns an unsubscribe callback. */
+  onPopoutChanged?(lease: DesktopBrowserLeaseId, listener: (open: boolean) => void): () => void
   /** Capture the exact mounted native page for human annotations. */
   capture?(lease: DesktopBrowserLeaseId): Promise<BrowserAnnotationCapture>
   /** Capture one bounded JPEG from the human-controlled ordinary page, fenced by its native navigation and control. */
