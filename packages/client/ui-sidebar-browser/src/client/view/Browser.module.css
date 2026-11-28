@@ -159,7 +159,8 @@
 }
 
 .findBar,
-.captureBar {
+.captureBar,
+.viewportControls {
   display: flex;
   flex: none;
   align-items: center;
@@ -167,6 +168,28 @@
   padding: 4px 6px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l3);
   background: var(--dsw-alias-bg-layer-1);
+}
+
+.viewportControls {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.viewportControls .viewportInput {
+  box-sizing: border-box;
+  width: 56px;
+  min-width: 0;
+  height: 28px;
+}
+
+.viewportInput input {
+  text-align: center;
+  font: var(--dsw-font-xxs-12);
+  font-variant-numeric: tabular-nums;
+}
+
+.viewportControls .viewportInput:has(input[aria-invalid="true"]) {
+  border-color: var(--dsw-alias-state-error-primary);
 }
 
 .captureBar {
@@ -224,6 +247,87 @@
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
+}
+
+.resizableViewport {
+  position: relative;
+  margin: 10px;
+}
+
+.viewportGrips {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: var(--browser-display-width, 0px);
+  height: var(--browser-display-height, 0px);
+  margin: auto;
+  pointer-events: none;
+}
+
+.viewportGrip {
+  position: absolute;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  padding: 0;
+  pointer-events: auto;
+  cursor: var(--browser-resize-cursor);
+  touch-action: none;
+  background: transparent;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  user-select: none;
+}
+
+.viewportGrip::after {
+  width: 7px;
+  height: 7px;
+  background: var(--dsw-alias-bg-overlay);
+  border: 1px solid var(--dsw-alias-label-secondary);
+  border-radius: var(--dsw-radius-sm);
+  content: '';
+}
+
+.viewportGrip:hover::after,
+.viewportGrip:focus-visible::after {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.viewportGrip:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
+.viewportGrip:is([data-edge="left"], [data-edge="right"]) {
+  top: calc(50% - 10px);
+}
+
+.viewportGrip[data-edge="bottom"] {
+  left: calc(50% - 10px);
+}
+
+.viewportGrip:is([data-edge="left"], [data-edge="bottomLeft"]) { left: -10px; }
+.viewportGrip:is([data-edge="right"], [data-edge="bottomRight"]) { right: -10px; }
+.viewportGrip:is([data-edge="bottom"], [data-edge="bottomLeft"], [data-edge="bottomRight"]) { bottom: -10px; }
+.viewportGrip:is([data-edge="left"], [data-edge="right"])::after { width: 2px; height: 12px; }
+.viewportGrip[data-edge="bottom"]::after { width: 12px; height: 2px; }
+
+.viewportGrip:is([data-edge="left"], [data-edge="right"]),
+.viewportDragShield:is([data-edge="left"], [data-edge="right"]) { --browser-resize-cursor: ew-resize; }
+.viewportGrip[data-edge="bottom"],
+.viewportDragShield[data-edge="bottom"] { --browser-resize-cursor: ns-resize; }
+.viewportGrip[data-edge="bottomLeft"],
+.viewportDragShield[data-edge="bottomLeft"] { --browser-resize-cursor: nesw-resize; }
+.viewportGrip[data-edge="bottomRight"],
+.viewportDragShield[data-edge="bottomRight"] { --browser-resize-cursor: nwse-resize; }
+
+.viewportDragShield {
+  position: fixed;
+  z-index: calc(var(--dsh-dockkit-float-layer, 60) + 20);
+  inset: 0;
+  cursor: var(--browser-resize-cursor);
+  touch-action: none;
 }
 
 .placeholder {

@@ -111,16 +111,24 @@ export class ElectronWebviewPresentation implements BrowserPresentation {
       box.style.width = ''
       box.style.height = ''
       element.style.transform = ''
+      this.clearDisplaySize()
     }
   }
 
   private fitDimensions(width: number, height: number): void {
-    const { viewportBox: box, element, dimensions } = this
-    if (box === undefined || element === undefined || dimensions == null || width === 0 || height === 0) return
+    const { viewportBox: box, element, host, dimensions } = this
+    if (box === undefined || element === undefined || host === undefined || dimensions == null || width === 0 || height === 0) return
     const scale = Math.min(1, width / dimensions.width, height / dimensions.height)
     box.style.width = `${dimensions.width * scale}px`
     box.style.height = `${dimensions.height * scale}px`
     element.style.transform = `scale(${scale})`
+    host.style.setProperty('--browser-display-width', box.style.width)
+    host.style.setProperty('--browser-display-height', box.style.height)
+  }
+
+  private clearDisplaySize(): void {
+    this.host?.style.removeProperty('--browser-display-width')
+    this.host?.style.removeProperty('--browser-display-height')
   }
 
   /**
@@ -133,6 +141,7 @@ export class ElectronWebviewPresentation implements BrowserPresentation {
 
   /** Destroy only the guest DOM; a replacement may use the same mounted container. */
   clear(): void {
+    this.clearDisplaySize()
     this.fit?.disconnect()
     this.fit = undefined
     this.element?.remove()

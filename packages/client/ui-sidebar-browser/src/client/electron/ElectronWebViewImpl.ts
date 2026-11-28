@@ -8,7 +8,10 @@ import type { BrowserPageOptions } from '../browser/BrowserPage.ts'
 import type { WebsiteRequestPage } from '../browser/WebsiteRequestPage.ts'
 import { browserAddressCheckpoint, currentBrowserTarget } from '../browser/BrowserPersistence.ts'
 import { parseBrowserAddress, type BrowserTarget } from '../browser/url.ts'
-import { browserViewportLayout, rotateBrowserViewport, type BrowserDefaults, type BrowserViewportAction } from '../browser/defaults.ts'
+import {
+  browserViewportLayout, rotateBrowserViewport,
+  type BrowserDefaults, type BrowserDimensions, type BrowserViewportAction, type BrowserViewportLayout,
+} from '../browser/defaults.ts'
 
 interface NavigationEvent extends Event { readonly isMainFrame: boolean }
 interface DocumentNavigationEvent extends NavigationEvent { readonly httpResponseCode: number }
@@ -74,15 +77,38 @@ export class ElectronWebViewImpl implements BrowserFrame {
       this.applyViewport()
     }
     if (defaults !== undefined && viewportLayout !== undefined) {
+      let customDimensions = defaults.customDimensions
       this.presentation.setDimensions(viewportLayout.dimensions)
       this.setViewportLayout = (action) => {
         const state = this.store.getSnapshot()
         if (this.lifetime.signal.aborted || state.humanControl !== true || state.viewportLayout === undefined) return
-        const layout = action === 'rotate' ? rotateBrowserViewport(state.viewportLayout) : browserViewportLayout(action, defaults.customDimensions)
-        this.presentation.setDimensions(layout.dimensions)
+        const layout = this.resolveViewportAction(state.viewportLayout, action, customDimensions)
+        if (layout === state.viewportLayout) return
+        if (layout.preset === 'custom' && layout.dimensions !== undefined) customDimensions = layout.dimensions
+        if (layout.dimensions !== state.viewportLayout.dimensions) this.presentation.setDimensions(layout.dimensions)
         this.store.set({ ...state, viewportLayout: layout })
       }
     }
+  }
+
+  private resolveViewportAction(
+    current: BrowserViewportLayout, action: BrowserViewportAction, custom: BrowserDimensions,
+  ): BrowserViewportLayout {
+    if (action === 'rotate') return rotateBrowserViewport(current)
+    const { dimensions, aspectRatio } = current
+    if (action === 'toggle-aspect-ratio') {
+      if (dimensions === undefined) return current
+      return aspectRatio === undefined ? { ...current, aspectRatio: dimensions.width / dimensions.height }
+        : { preset: current.preset, dimensions }
+    }
+    if (typeof action !== 'string') {
+      if (current.preset === 'custom' && dimensions?.width === action.width && dimensions.height === action.height) return current
+      return { ...current, preset: 'custom', dimensions: action }
+    }
+    if (current.preset === action) return current
+    const preset = browserViewportLayout(action, custom)
+    return aspectRatio === undefined || preset.dimensions === undefined ? preset
+      : { ...preset, aspectRatio: preset.dimensions.width / preset.dimensions.height }
   }
 
   /** Capture the visible page for user-authored feedback. @returns image and current page context. */

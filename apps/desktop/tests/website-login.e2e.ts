@@ -22,7 +22,7 @@ import { promisify } from 'node:util'
 import { zstdDecompress } from 'node:zlib'
 import { scanZstdFrames } from '@deepseek-ai/dsh-session-persistence-jsonl/src/zstd.ts'
 import { describe, expect, it } from 'vitest'
-import type { ElectronApplication, Page } from '../../web/node_modules/playwright/index.js'
+import type { ElectronApplication, Locator, Page } from '../../web/node_modules/playwright/index.js'
 import type { WebviewTag } from 'electron'
 import type { DshDesktopProductApi } from '../src/ipc.ts'
 import type { DesktopBrowserReservation, DesktopWebsiteProfileId } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
@@ -908,6 +908,65 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
       await expect.poll(guestViewport).toEqual({ width: 768, height: 1024, landscape: false, state: 'kept' })
       await openViewport('Fill panel')
       expect(await activeBrowserGuest(page)).toBe(guest)
+
+      const viewportButton = page.getByRole('button', { name: 'Viewport controls', exact: true })
+      await viewportButton.click()
+      const viewportControls = page.getByRole('group', { name: 'Viewport controls', exact: true })
+      const liveWidth = viewportControls.getByRole('textbox', { name: 'Width (px)', exact: true })
+      const liveHeight = viewportControls.getByRole('textbox', { name: 'Height (px)', exact: true })
+      await liveWidth.fill('800')
+      await liveWidth.press('Enter')
+      await liveHeight.fill('600')
+      await liveHeight.press('Enter')
+      await expect.poll(guestViewport).toEqual({ width: 800, height: 600, landscape: true, state: 'kept' })
+      await liveWidth.fill('100')
+      await liveWidth.press('Enter')
+      expect(await liveWidth.getAttribute('aria-invalid')).toBe('true')
+      expect(await guestViewport()).toMatchObject({ width: 800, height: 600, state: 'kept' })
+      await liveWidth.press('Escape')
+      expect(await liveWidth.inputValue()).toBe('800')
+
+      const resizeRight = page.getByRole('button', { name: 'Resize viewport from right edge', exact: true })
+      const resizeCorner = page.getByRole('button', { name: 'Resize viewport from bottom-right corner', exact: true })
+      const drag = async (handle: Locator, axis: 'width' | 'height', verify: () => Promise<void>): Promise<void> => {
+        const point = await handle.boundingBox()
+        if (point === null) throw new Error('Viewport resize handle is missing')
+        const x = point.x + point.width / 2 + 3
+        const y = point.y + point.height / 2 + (axis === 'height' ? 3 : 0)
+        await page.mouse.move(x, y)
+        await page.mouse.down()
+        try {
+          await page.mouse.move(x + (axis === 'width' ? 28 : 0), y + (axis === 'height' ? 28 : 0), { steps: 4 })
+          await verify()
+        } finally { await page.mouse.up() }
+      }
+      await drag(resizeRight, 'width', async () => {
+        await expect.poll(async () => (await guestViewport()).width).toBeGreaterThan(800)
+        expect(await guestViewport()).toMatchObject({ height: 600, state: 'kept' })
+      })
+      await liveWidth.fill('800')
+      await liveWidth.press('Enter')
+      await expect.poll(async () => (await guestViewport()).width).toBe(800)
+      const lock = viewportControls.getByRole('button', { name: 'Lock aspect ratio', exact: true })
+      await lock.click()
+      expect(await lock.getAttribute('aria-pressed')).toBe('true')
+      await liveWidth.fill('880')
+      await liveWidth.press('Enter')
+      await expect.poll(guestViewport).toMatchObject({ width: 880, height: 660, state: 'kept' })
+      await drag(resizeCorner, 'height', async () => {
+        await expect.poll(async () => (await guestViewport()).height).toBeGreaterThan(660)
+        const resized = await guestViewport()
+        expect(Math.abs(resized.width - resized.height * 4 / 3)).toBeLessThanOrEqual(1)
+        expect(resized.state).toBe('kept')
+      })
+      await lock.click()
+      const beforeKey = await guestViewport()
+      await resizeRight.press('Shift+ArrowLeft')
+      await expect.poll(guestViewport).toMatchObject({ width: beforeKey.width - 10, height: beforeKey.height, state: 'kept' })
+      expect(await activeBrowserGuest(page)).toBe(guest)
+      await openViewport('Fill panel')
+      await viewportControls.waitFor({ state: 'hidden' })
+
       const collapse = page.getByRole('button', { name: 'Collapse right sidebar', exact: true })
       const floatingBrowser = page.locator('[data-dockkit-float]').filter({ has: page.locator('webview[data-sidebar-browser-frame]') })
       await collapse.click()

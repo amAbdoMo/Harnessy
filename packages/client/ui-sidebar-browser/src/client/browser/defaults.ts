@@ -34,10 +34,11 @@ export const BROWSER_VIEWPORT_PRESETS = Object.keys(BROWSER_VIEWPORTS) as Browse
 export interface BrowserViewportLayout {
   readonly preset: BrowserViewportPreset
   readonly dimensions: BrowserDimensions | undefined
+  readonly aspectRatio?: number
 }
 
 /** One change to the live viewport. */
-export type BrowserViewportAction = BrowserViewportPreset | 'rotate'
+export type BrowserViewportAction = BrowserViewportPreset | 'rotate' | 'toggle-aspect-ratio' | BrowserDimensions
 
 /** Browser defaults saved by Settings and captured when a tab is created. */
 export interface BrowserDefaults extends DesktopBrowserDefaults {
@@ -89,7 +90,8 @@ const ROTATED_PRESET = {
 export function rotateBrowserViewport(layout: BrowserViewportLayout): BrowserViewportLayout {
   const { dimensions } = layout
   if (dimensions === undefined) return layout
-  return { preset: ROTATED_PRESET[layout.preset], dimensions: { width: dimensions.height, height: dimensions.width } }
+  return { preset: ROTATED_PRESET[layout.preset], dimensions: { width: dimensions.height, height: dimensions.width },
+    ...(layout.aspectRatio === undefined ? {} : { aspectRatio: 1 / layout.aspectRatio }) }
 }
 
 /**

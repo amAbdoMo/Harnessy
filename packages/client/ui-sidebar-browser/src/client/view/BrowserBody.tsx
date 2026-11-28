@@ -6,6 +6,7 @@ import {
   IconChevronLeftOutlineRegular,
   IconChevronRightOutlineRegular,
   IconLinkOutlineRegular,
+  IconPhoneOutlineRegular,
   IconRefreshOutlineRegular, Tooltip,
   IconRightUpOutlineRegular,
   IconSettingsOutlineRegular,
@@ -31,6 +32,7 @@ import { BrowserAnnotationIcon } from './BrowserAnnotationIcon.tsx'
 import { BrowserFindBar } from './BrowserFindBar.tsx'
 import { BrowserPageActions, type BrowserPageCommand } from './BrowserPageActions.tsx'
 import { BrowserResponsiveBody } from './BrowserResponsiveBody.tsx'
+import { BrowserViewportControls, BrowserViewportHandles } from './BrowserViewportControls.tsx'
 import { BrowserCaptureBar, BrowserShareBar } from './BrowserCaptureBar.tsx'
 import { canRecordBrowser, useBrowserRecording } from './useBrowserRecording.ts'
 import { readBrowserRecordingSettings } from './BrowserRecordingSettings.tsx'
@@ -114,6 +116,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
   const [takeoverFailed, setTakeoverFailed] = useState(false)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [findPage, setFindPage] = useState<string>()
+  const [viewportControlsOpen, setViewportControlsOpen] = useState(false)
   const findInput = useRef<HTMLInputElement>(null)
   const actionsTrigger = useRef<HTMLButtonElement>(null)
   const annotationTrigger = useRef<HTMLButtonElement>(null)
@@ -187,6 +190,9 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
   const viewport = findAvailable && !recordingBusy && !sharingBusy && frame.viewportLayout !== undefined
     ? { layout: frame.viewportLayout, set: (action: BrowserViewportAction) => { props.setViewportLayout(tab.id, action) } }
     : undefined
+  const viewportDimensions = viewportControlsOpen ? viewport?.layout.dimensions : undefined
+  const sizing = viewportDimensions === undefined || viewport === undefined ? undefined
+    : { dimensions: viewportDimensions, aspectRatio: viewport.layout.aspectRatio, apply: viewport.set, t }
   const commands: BrowserPageCommand[] = []
   if (findAvailable && frame.devToolsAvailable === true) {
     commands.push({ id: 'devtools', label: t('page.devTools'), run: () => props.openDevTools(tab.id) })
@@ -277,6 +283,15 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
             },
           })}
           <BrowserControl humanControl={frame.humanControl} control={human => props.control(tab.id, human)} disabled={feedbackOpen} t={t} />
+          {frame.viewportLayout !== undefined && <Tooltip label={t('page.viewport.controls')} side="bottom">
+            <button type="button" className={css.tool} aria-label={t('page.viewport.controls')}
+              aria-pressed={sizing !== undefined} disabled={viewport === undefined}
+              onClick={() => {
+                if (viewport === undefined) return
+                if (viewport.layout.dimensions === undefined) viewport.set('custom')
+                setViewportControlsOpen(sizing === undefined)
+              }}><IconPhoneOutlineRegular size={14} /></button>
+          </Tooltip>}
           {props.addFeedback !== undefined && target !== undefined && <button type="button" className={css.tool} ref={annotationTrigger}
             aria-label={t('annotation.title')} title={t('annotation.title')} aria-pressed={feedbackOpen}
             onClick={() => { setFeedbackOpen(true) }}><BrowserAnnotationIcon tool="select" /></button>}
@@ -294,6 +309,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
             hardReload={() => { hardReload(tab.id) }} capture={() => props.capture(tab.id)}
             addFeedback={props.addFeedback} zoom={zoom} viewport={viewport} commands={commands} trigger={actionsTrigger} t={t} />}
         </form>
+        {sizing !== undefined && <BrowserViewportControls {...sizing} />}
         {findOpen && <BrowserFindBar tabId={tab.id} input={findInput} findInPage={findInPage}
           result={frame.findResult} onClose={closeFind} t={t} />}
         {recordingPageKey !== undefined && recording.state !== undefined && <BrowserCaptureBar recording={recording} t={t} />}
@@ -315,7 +331,10 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
         </div>}
         {failure !== undefined && <div className={css.failure} role="alert">{t(`error.${failure}`)}</div>}
         <div className={css.content} aria-busy={frame.loading}>
-          <div id={viewportId} className={css.viewport} aria-label={t('type.label')} ref={(element) => { element?.toggleAttribute('inert', humanAccessBlocked || frame.humanControl === false) }} />
+          <div id={viewportId} className={sizing === undefined ? css.viewport : `${css.viewport} ${css.resizableViewport}`}
+            aria-label={t('type.label')} ref={(element) => { element?.toggleAttribute('inert', humanAccessBlocked || frame.humanControl === false) }}>
+            {sizing !== undefined && <BrowserViewportHandles {...sizing} />}
+          </div>
           {frame.humanControl === false && <button type="button" className={css.interactionShield}
             aria-label={t('control.takeover')} title={t('control.takeover')} onClick={() => {
               setTakeoverFailed(false)
