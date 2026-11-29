@@ -751,6 +751,7 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
       const guest = await activeBrowserGuest(page)
       await expect.poll(() => desktopApp.evaluate(({ webContents }, id) => webContents.fromId(id)!.getTitle(), guest)).toBe('Camera fixture')
       const camera = browser.getByRole('button', { name: 'Save screenshot', exact: true })
+      const captureNotice = (text: string) => page.getByRole('alert').filter({ hasText: text })
       const directory = join(root, 'Harnessy Browser')
       const savedFile = async (suffix: string): Promise<string> => {
         const matches = (await readdir(directory)).filter(name => name.endsWith(suffix))
@@ -759,14 +760,14 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
       }
       const verifyFileActions = async (path: string): Promise<void> => {
         await page.getByRole('button', { name: 'Copy path', exact: true }).click()
-        await page.getByText('Path copied.', { exact: true }).waitFor()
+        await captureNotice('Path copied.').waitFor()
         await expect.poll(() => readFile(copiedPath, 'utf8')).toBe(path)
         await page.getByRole('button', { name: 'Show in Explorer', exact: true }).click()
         await expect.poll(() => readFile(revealed, 'utf8')).toBe(path)
       }
 
       await camera.click()
-      await page.getByText('Screenshot saved.', { exact: true }).waitFor()
+      await captureNotice('Screenshot saved.').waitFor()
       const png = await savedFile('.png')
       const image = await readFile(png)
       expect(image.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
@@ -774,7 +775,7 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
       expect(image.readUInt32BE(20)).toBeGreaterThan(0)
       const copyImage = page.getByRole('button', { name: 'Copy image', exact: true })
       await copyImage.click()
-      await page.getByText('Image copied.', { exact: true }).waitFor()
+      await captureNotice('Image copied.').waitFor()
       expect(await readFile(copiedImage)).toEqual(image)
       await verifyFileActions(png)
 
@@ -789,7 +790,7 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         }, 165)
       })`), guest)
       await stop.click()
-      await page.getByText('Recording saved.', { exact: true }).waitFor()
+      await captureNotice('Recording saved.').waitFor()
       expect(await copyImage.count()).toBe(0)
       const video = await savedFile('.webm')
       await playBrowserRecording(desktopApp, guest, await readFile(video))
