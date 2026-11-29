@@ -84,6 +84,7 @@ export function createDesktopBrowserBridge(): DesktopBrowserBridge {
       listLocalServers: () => ipcRenderer.invoke(DESKTOP_IPC.browserListLocalServers) as Promise<readonly string[]>,
       remotePreviews: {
         list: () => ipcRenderer.invoke(DESKTOP_IPC.browserListRemotePreviews) as ReturnType<BrowserRemotePreviews['list']>,
+        discover: host => ipcRenderer.invoke(DESKTOP_IPC.browserDiscoverRemoteServers, host) as ReturnType<BrowserRemotePreviews['discover']>,
         open: (host, address) => ipcRenderer.invoke(DESKTOP_IPC.browserOpenRemotePreview, host, address) as ReturnType<BrowserRemotePreviews['open']>,
         close: id => ipcRenderer.invoke(DESKTOP_IPC.browserCloseRemotePreview, id) as Promise<void>,
       } satisfies BrowserRemotePreviews,

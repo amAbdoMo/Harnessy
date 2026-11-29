@@ -1158,6 +1158,11 @@ async function main(): Promise<void> {
     assertProductSender(event)
     return remotePreviews.list()
   })
+  ipcMain.handle(DESKTOP_IPC.browserDiscoverRemoteServers, (event, host: unknown) => {
+    assertProductSender(event)
+    if (isQuitting() || shellInstallerOwnsQuit) throw new Error('Desktop is closing')
+    return remotePreviews.discover(host)
+  })
   ipcMain.handle(DESKTOP_IPC.browserOpenRemotePreview, (event, host: unknown, address: unknown) => {
     assertProductSender(event)
     if (isQuitting() || shellInstallerOwnsQuit) throw new Error('Desktop is closing')

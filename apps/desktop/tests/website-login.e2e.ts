@@ -855,7 +855,7 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
     })
 
   it.skipIf(process.platform !== 'win32' || remotePreviewFixture === undefined)(
-    'opens an authenticated remote development preview and stages its annotation in the Windows chat draft',
+    'discovers and forwards a remote dev server and stages its annotation in the Windows chat draft',
     { timeout: 180_000, retry: 0 }, async () => {
       const fixture: unknown = JSON.parse(await readFile(remotePreviewFixture!, 'utf8'))
       if (typeof fixture !== 'object' || fixture === null || !('alias' in fixture) || typeof fixture.alias !== 'string'
@@ -892,8 +892,13 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         const browser = page.locator('[data-rightbar-col]')
         const remote = browser.getByRole('region', { name: 'Remote development previews', exact: true })
         await remote.getByRole('textbox', { name: 'SSH host', exact: true }).fill(fixture.alias)
-        await remote.getByRole('textbox', { name: 'Dev server address', exact: true }).fill(`http://localhost:${fixture.port}/`)
-        await remote.getByRole('button', { name: 'Open preview', exact: true }).click()
+        await remote.getByRole('button', { name: 'Find servers', exact: true }).click()
+        const servers = remote.getByRole('region', { name: 'Remote servers', exact: true })
+        const discovered = servers.getByRole('button', { name: `http://127.0.0.1:${fixture.port}/`, exact: true })
+        await discovered.waitFor()
+        await expect.poll(() => servers.getByRole('button').count()).toBe(1)
+        expect(await remote.getByRole('textbox', { name: 'Dev server address', exact: true }).inputValue()).toBe('')
+        await discovered.click()
         const guest = await activeBrowserGuest(page)
         const inspect = (script: string) => desktopApp.evaluate(({ webContents }, { id, script }) =>
           webContents.fromId(id)!.executeJavaScript(script), { id: guest, script })

@@ -30,6 +30,7 @@ export const DESKTOP_IPC = {
   browserSetPopout: 'dsh-desktop:browser-set-popout',
   browserListLocalServers: 'dsh-desktop:browser-list-local-servers',
   browserListRemotePreviews: 'dsh-desktop:browser-list-remote-previews',
+  browserDiscoverRemoteServers: 'dsh-desktop:browser-discover-remote-servers',
   browserOpenRemotePreview: 'dsh-desktop:browser-open-remote-preview',
   browserCloseRemotePreview: 'dsh-desktop:browser-close-remote-preview',
   browserPopoutChanged: 'dsh-desktop:browser-popout-changed',

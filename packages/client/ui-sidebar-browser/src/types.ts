@@ -306,10 +306,17 @@ export type BrowserRemotePreviewResult =
   | { readonly preview: BrowserRemotePreview }
   | { readonly error: 'invalid' | 'unavailable' | 'limit' }
 
+/** Outcome of inspecting the listening web servers on a trusted SSH host. */
+export type BrowserRemoteServerDiscovery =
+  | { readonly servers: readonly string[] }
+  | { readonly error: 'invalid' | 'unavailable' | 'unsupported' | 'busy' }
+
 /** Human-operated remote development previews for one Windows Desktop window. */
 export interface BrowserRemotePreviews {
   /** @returns active private previews. */
   list(): Promise<readonly BrowserRemotePreview[]>
+  /** @param host - SSH alias or user and host. @returns loopback HTTP listeners on the host. */
+  discover(host: string): Promise<BrowserRemoteServerDiscovery>
   /** @param host - SSH alias. @param address - remote loopback HTTP address. @returns the connection outcome. */
   open(host: string, address: string): Promise<BrowserRemotePreviewResult>
   /** @param id - preview to disconnect. @returns after its streams close. */

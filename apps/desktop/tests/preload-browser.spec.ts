@@ -36,6 +36,8 @@ it('exposes no arbitrary IPC, native objects, or Agent control through profile-w
   await bridge.projectAccess?.set(project, false)
   expect(ipc.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.browserProjectAccessSet, project, false)
   if (process.platform === 'win32') {
+    await bridge.remotePreviews?.discover('my-dev-machine')
+    expect(ipc.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.browserDiscoverRemoteServers, 'my-dev-machine')
     await bridge.remotePreviews?.open('my-dev-machine', 'http://localhost:3000/')
     expect(ipc.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.browserOpenRemotePreview, 'my-dev-machine', 'http://localhost:3000/')
   }

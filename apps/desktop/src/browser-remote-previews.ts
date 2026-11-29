@@ -1,17 +1,41 @@
 /** Loopback-only TCP previews backed by the owner's trusted Windows SSH configuration. */
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { request } from 'node:http'
 import { createServer, type Socket } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { BrowserRemotePreview, BrowserRemotePreviewId, BrowserRemotePreviewResult } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
+import { promisify } from 'node:util'
+import type {
+  BrowserRemotePreview, BrowserRemotePreviewId, BrowserRemotePreviewResult, BrowserRemoteServerDiscovery,
+} from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
+import { discoveredRemoteBrowserServers, REMOTE_BROWSER_SERVERS_COMMAND } from './browser-remote-servers.ts'
 
 const loopback = '127.0.0.1'
 const maxPreviews = 8
 const maxConnections = 32
 const sshDestination = /^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}@)?[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$/u
+const runSsh = promisify(execFile)
+
+function sshInvocation(systemRoot: string) {
+  const profile = homedir()
+  const config = join(profile, '.ssh', 'config')
+  const file = join(systemRoot, 'System32', 'OpenSSH', 'ssh.exe')
+  const args = [
+    ...(existsSync(config) ? ['-F', config] : []),
+    '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'UpdateHostKeys=no',
+    '-o', 'ForwardAgent=no', '-o', 'ForwardX11=no', '-o', 'PermitLocalCommand=no',
+    '-o', 'ClearAllForwardings=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
+    '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2',
+  ]
+  const options = {
+    windowsHide: true,
+    env: { SystemRoot: systemRoot, WINDIR: systemRoot, ProgramData: process.env.ProgramData, USERPROFILE: profile,
+      PATH: process.env.PATH, SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK },
+  }
+  return { file, args, options }
+}
 
 function previewTarget(host: unknown, input: unknown): { host: string; address: URL; port: number } | undefined {
   if (typeof host !== 'string' || !sshDestination.test(host) || typeof input !== 'string' || input.length > 4096) return undefined
@@ -73,20 +97,8 @@ class PreviewTunnel {
 
   private forward(socket: Socket): void {
     if (this.retiring || this.streams.size >= maxConnections) { socket.destroy(); return }
-    const profile = homedir()
-    const config = join(profile, '.ssh', 'config')
-    const ssh = spawn(join(this.systemRoot, 'System32', 'OpenSSH', 'ssh.exe'), [
-      ...(existsSync(config) ? ['-F', config] : []),
-      '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'UpdateHostKeys=no',
-      '-o', 'ForwardAgent=no', '-o', 'ForwardX11=no', '-o', 'PermitLocalCommand=no',
-      '-o', 'ClearAllForwardings=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
-      '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2',
-      '-W', this.target, this.host,
-    ], {
-      windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
-      env: { SystemRoot: this.systemRoot, WINDIR: this.systemRoot, ProgramData: process.env.ProgramData, USERPROFILE: profile,
-        PATH: process.env.PATH, SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK },
-    })
+    const { file, args, options } = sshInvocation(this.systemRoot)
+    const ssh = spawn(file, [...args, '-W', this.target, this.host], { ...options, stdio: ['pipe', 'pipe', 'ignore'] })
     const childClosed = new Promise<void>((resolve) => {
       ssh.once('close', (code) => {
         if (code !== 0) socket.destroy()
@@ -110,10 +122,35 @@ class PreviewTunnel {
 /** Own authenticated previews and their listeners for one Desktop window. */
 export class DesktopBrowserRemotePreviews {
   private readonly previews = new Map<string, { tunnel: PreviewTunnel; preview?: BrowserRemotePreview }>()
+  private discovery: { host: string; abort: AbortController; done: Promise<BrowserRemoteServerDiscovery> } | undefined
 
   /** @returns currently usable preview addresses. */
   list(): readonly BrowserRemotePreview[] {
     return Array.from(this.previews.values()).flatMap(entry => entry.preview === undefined ? [] : [entry.preview])
+  }
+
+  /**
+   * List responding HTTP listeners on an explicitly selected SSH host.
+   * @param host - existing SSH alias or user and host.
+   * @returns discovered loopback addresses or a refusal category.
+   */
+  async discover(host: unknown): Promise<BrowserRemoteServerDiscovery> {
+    if (typeof host !== 'string' || !sshDestination.test(host)) return { error: 'invalid' }
+    if (this.discovery !== undefined) {
+      return this.discovery.host === host ? this.discovery.done : { error: 'busy' }
+    }
+    const systemRoot = process.env.SystemRoot
+    if (process.platform !== 'win32' || systemRoot === undefined) return { error: 'unavailable' }
+    const abort = new AbortController()
+    const { file, args, options } = sshInvocation(systemRoot)
+    const done = runSsh(file, [...args, '-n', host, REMOTE_BROWSER_SERVERS_COMMAND], {
+      ...options, signal: abort.signal, timeout: 15_000, maxBuffer: 64 * 1024,
+    }).then(({ stdout }): BrowserRemoteServerDiscovery => ({ servers: discoveredRemoteBrowserServers(stdout) }),
+      (error: unknown): BrowserRemoteServerDiscovery => ({
+        error: error instanceof Error && 'code' in error && error.code === 65 ? 'unsupported' : 'unavailable',
+      })).finally(() => { this.discovery = undefined })
+    this.discovery = { host, abort, done }
+    return done
   }
 
   /**
@@ -161,6 +198,8 @@ export class DesktopBrowserRemotePreviews {
 
   /** Close the window's pending and established browser preview channels. */
   async dispose(): Promise<void> {
-    await Promise.all(Array.from(this.previews.keys(), id => this.close(id)))
+    const discovery = this.discovery
+    discovery?.abort.abort()
+    await Promise.all([discovery?.done, ...Array.from(this.previews.keys(), id => this.close(id))])
   }
 }
