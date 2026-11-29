@@ -22,7 +22,7 @@ beforeEach(() => { ipc.on.mockClear(); ipc.invoke.mockClear() })
 it('exposes no arbitrary IPC, native objects, or Agent control through profile-wide permissions', async () => {
   const bridge = createDesktopBrowserBridge()
   const windows = process.platform === 'win32'
-    ? ['captureFiles', 'clearData', 'listLocalServers', 'onFavicon', 'onPopoutChanged', 'saveScreenshot', 'setAppearance', 'setPopout'] : []
+    ? ['captureFiles', 'clearData', 'listLocalServers', 'onFavicon', 'onPopoutChanged', 'remotePreviews', 'saveScreenshot', 'setAppearance', 'setPopout'] : []
   expect(Object.keys(bridge).sort()).toEqual([
     'acquire', 'beginPhoneShare', 'beginRemoteShare', 'bind', 'capture', 'captureRecordingFrame', 'command', 'completeOpen', 'control', 'endRemoteShare',
     'onAgentOpen', 'onControlChanged', 'onOpenRequested', 'onReacquireRequested', 'onRemoteShareEnded', 'openDevTools',
@@ -35,6 +35,10 @@ it('exposes no arbitrary IPC, native objects, or Agent control through profile-w
   const project = '63eba1c9-8858-4415-88f4-37ac332adef3' as BrowserProjectId
   await bridge.projectAccess?.set(project, false)
   expect(ipc.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.browserProjectAccessSet, project, false)
+  if (process.platform === 'win32') {
+    await bridge.remotePreviews?.open('my-dev-machine', 'http://localhost:3000/')
+    expect(ipc.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.browserOpenRemotePreview, 'my-dev-machine', 'http://localhost:3000/')
+  }
   await bridge.acquire('cwd:/workspace', 'https://192.168.1.10/')
   expect(ipc.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.browserAcquire, 'cwd:/workspace', 'https://192.168.1.10/', undefined, undefined)
   await bridge.acquire('cwd:/workspace')

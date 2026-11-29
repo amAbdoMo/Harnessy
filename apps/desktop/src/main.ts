@@ -69,6 +69,7 @@ import { readDesktopRuntime } from './runtime-tree.ts'
 import { DesktopBrowserGuests } from './browser-guests.ts'
 import { DesktopBrowserPopout } from './browser-popout.ts'
 import { discoverLocalBrowserServers } from './browser-local-servers.ts'
+import { DesktopBrowserRemotePreviews } from './browser-remote-previews.ts'
 import { DesktopBrowserPreview } from './browser-preview.ts'
 import { BrowserProjectAccess, browserProjectId } from './browser-project-access.ts'
 import type { DesktopBrowserLeaseId, DesktopWebsiteSessionImportSource, DesktopWebsiteSignInSourceId,
@@ -688,6 +689,7 @@ async function main(): Promise<void> {
       throw new Error('dsh desktop: rejected IPC from an unowned renderer')
     }
   }
+  const remotePreviews = new DesktopBrowserRemotePreviews()
   const companion = new DesktopCompanion(() => {
     const window = mainWindow
     const host = backend.host?.phoneOwner
@@ -1050,6 +1052,7 @@ async function main(): Promise<void> {
         // The embedded Platform document holds credentials issued by the Host that is about to stop.
         await platformView.closeAndWait()
         await disposeFileDrag()
+        await remotePreviews.dispose()
         requireCleanStop = true
         updateStopFailure = undefined
         await backend.stop()
@@ -1150,6 +1153,19 @@ async function main(): Promise<void> {
     assertProductSender(event)
     localServerDiscovery ??= discoverLocalBrowserServers(hostUrl).finally(() => { localServerDiscovery = undefined })
     return localServerDiscovery
+  })
+  ipcMain.handle(DESKTOP_IPC.browserListRemotePreviews, (event) => {
+    assertProductSender(event)
+    return remotePreviews.list()
+  })
+  ipcMain.handle(DESKTOP_IPC.browserOpenRemotePreview, (event, host: unknown, address: unknown) => {
+    assertProductSender(event)
+    if (isQuitting() || shellInstallerOwnsQuit) throw new Error('Desktop is closing')
+    return remotePreviews.open(host, address)
+  })
+  ipcMain.handle(DESKTOP_IPC.browserCloseRemotePreview, (event, id: unknown) => {
+    assertProductSender(event)
+    return remotePreviews.close(id)
   })
   ipcMain.handle(DESKTOP_IPC.browserSetPopout, (event, lease: DesktopBrowserLeaseId, open: unknown) => {
     assertProductSender(event)
@@ -1881,7 +1897,10 @@ async function main(): Promise<void> {
       window.on('focus', () => { sessionEnding = false })
       window.on('show', () => { sessionEnding = false })
     }
-    window.on('closed', () => { if (mainWindow === window) mainWindow = undefined })
+    window.on('closed', () => {
+      if (mainWindow === window) mainWindow = undefined
+      void remotePreviews.dispose().catch((error: unknown) => { console.error(error) })
+    })
     window.webContents.on('console-message', (details) => {
       if (details.level !== 'error') return
       rendererConsole.push(`${details.sourceId}:${String(details.lineNumber)} ${details.message}`)
@@ -2045,7 +2064,8 @@ async function main(): Promise<void> {
     restartWait?.abort()
     updateDialog.dispose()
     mandatoryUI?.dispose()
-    void Promise.all([disposeFileDrag(), Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()), backend.close(),
+    void Promise.all([disposeFileDrag(), remotePreviews.dispose(), backend.close(),
+      Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
       // A Platform cleanup failure is logged without cutting the remaining Host shutdown short.
       platformView.dispose().catch((error: unknown) => { console.error(error) })])
       .catch((error: unknown) => { console.error(error) }).finally(() => { app.quit() })

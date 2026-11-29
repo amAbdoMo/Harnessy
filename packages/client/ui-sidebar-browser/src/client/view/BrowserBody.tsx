@@ -40,6 +40,7 @@ import { readBrowserRecordingSettings } from './BrowserRecordingSettings.tsx'
 import { useBrowserShare } from './useBrowserShare.ts'
 import { BrowserNewTab } from './BrowserNewTab.tsx'
 import { findBrowserRecentIcon, recordBrowserRecent } from '../browser/browser-recents.ts'
+import { isRemotePreviewAddress } from '../browser/url.ts'
 import { BrowserSiteIcon, useBrowserHistoryProject, useBrowserRecents } from './BrowserSiteIcon.tsx'
 import type {} from './BrowserProfilePicker.tsx'
 import css from './Browser.module.css'
@@ -189,7 +190,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
   const visitKey = visited === undefined ? undefined : `${state?.addressRevision ?? 0}:${visited.url}`
   const lastVisit = useRef<{ key: string; at: number } | undefined>(undefined)
   useEffect(() => {
-    if (project === undefined || visited === undefined || visitKey === undefined) return
+    if (project === undefined || visited === undefined || visitKey === undefined || isRemotePreviewAddress(visited.url)) return
     const visit = lastVisit.current?.key === visitKey ? lastVisit.current : { key: visitKey, at: Date.now() }
     lastVisit.current = visit
     recordBrowserRecent(project, visited, { lastVisitedAt: visit.at, icon: favicon, profileId })
@@ -436,6 +437,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
           {tab.visible && listLocalServers !== undefined && target === undefined && !frame.loading && error === undefined
             && mountEpoch !== 0 && initialUrl.current === undefined
             ? <BrowserNewTab listLocalServers={listLocalServers} project={project} recents={recents} profiles={profileState.profiles}
+              remotePreviews={props.remotePreviews}
               open={(url, savedProfile) => {
                 if (savedProfile === undefined) loadUrl(tab.id, url)
                 else tab.actions.openTab('browser', { params: { url, profileId: savedProfile }, revealIfOpened: false })

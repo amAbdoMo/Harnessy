@@ -3,7 +3,7 @@ import { createSnapshotStore, type BoundActions, type SnapshotStore } from '@dee
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { WorkspaceSource } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { BrowserAnnotationCapture, BrowserPickedElement, BrowserTabStatus, DesktopWebsiteProfileId, DesktopWebsiteRequestId } from '../../types.ts'
+import type { BrowserAnnotationCapture, BrowserPickedElement, BrowserRemotePreviews, BrowserTabStatus, DesktopWebsiteProfileId, DesktopWebsiteRequestId } from '../../types.ts'
 import type { BrowserRecordingDocumentId, BrowserRecordingFrame, BrowserRecordingIndicators } from '../../types.ts'
 import type { BrowserDataKind, DesktopBrowserDefaults } from '../../types.ts'
 import type { BrowserCaptureFile, DesktopBrowserCaptureFiles } from '../../types.ts'
@@ -15,7 +15,7 @@ import { currentBrowserTarget, type BrowserTabState } from './BrowserPersistence
 import { rememberBrowserAddress } from './address-suggestions.ts'
 import type { WebsiteProfileCommands, WebsiteProfilesState } from './profiles.ts'
 import type { BrowserStore } from './store.ts'
-import { parseBrowserAddress, type BrowserAddressFailure, type BrowserTarget } from './url.ts'
+import { isRemotePreviewAddress, parseBrowserAddress, type BrowserAddressFailure, type BrowserTarget } from './url.ts'
 
 /** Live tab state; navigation comes from its provider and draft validation stays local. */
 export interface BrowserControllerState {
@@ -73,6 +73,7 @@ export class BrowserController implements HostObservable<BrowserControllerState>
       personalProfile: options.personalProfile, incognito: options.incognito,
       persist: (state) => {
         if (this.disposed || !remember) return
+        if (isRemotePreviewAddress(currentBrowserTarget(state)?.url)) return
         this.checkpoint = state
         this.actions.replace(options.tabId, state)
       },
@@ -472,6 +473,8 @@ export interface BrowserInjected extends BrowserTabControllers {
   readonly captureFiles?: DesktopBrowserCaptureFiles | undefined
   /** @returns reachable local web server addresses when the carrier supports the Windows start page. */
   readonly listLocalServers?: (() => Promise<readonly string[]>) | undefined
+  /** Connection controls for a Windows remote development preview. */
+  readonly remotePreviews?: BrowserRemotePreviews | undefined
   /** Stage annotated browser feedback in this Session composer.
    * @param file - annotated PNG. @param text - page and selection context. @returns whether accepted.
    */

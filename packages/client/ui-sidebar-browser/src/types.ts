@@ -290,8 +290,36 @@ export type DesktopBrowserHumanCommand = (
   readonly revision?: number
 }
 
+/** Main-issued identity of a Windows SSH preview. */
+export type BrowserRemotePreviewId = Branded<'BrowserRemotePreviewId'>
+
+/** An active SSH connection to a development server with its Windows browser address. */
+export interface BrowserRemotePreview {
+  readonly id: BrowserRemotePreviewId
+  readonly host: string
+  readonly address: string
+  readonly url: string
+}
+
+/** Result of opening a remote development preview. */
+export type BrowserRemotePreviewResult =
+  | { readonly preview: BrowserRemotePreview }
+  | { readonly error: 'invalid' | 'unavailable' | 'limit' }
+
+/** Human-operated remote development previews for one Windows Desktop window. */
+export interface BrowserRemotePreviews {
+  /** @returns active private previews. */
+  list(): Promise<readonly BrowserRemotePreview[]>
+  /** @param host - SSH alias. @param address - remote loopback HTTP address. @returns the connection outcome. */
+  open(host: string, address: string): Promise<BrowserRemotePreviewResult>
+  /** @param id - preview to disconnect. @returns after its streams close. */
+  close(id: BrowserRemotePreviewId): Promise<void>
+}
+
 /** Origin-scoped operations; no Electron objects or arbitrary IPC cross this interface. */
 export interface DesktopBrowserBridge {
+  /** Private SSH previews, when supported by the Windows shell. */
+  readonly remotePreviews?: BrowserRemotePreviews
   /** Installation-local access preferences, when the desktop shell provides them. */
   readonly projectAccess?: BrowserProjectAccessBridge
   /** Bind a mounted tab to its chat; null leaves a manually opened tab unclaimed. */

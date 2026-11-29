@@ -251,6 +251,7 @@ export function apply(ctx: Context): void {
               openTabs.getSnapshot().some(tab => tab.sessionId === sessionId && tab.tabId === tabId), () => websiteProfiles.getSnapshot()),
             profiles: profileCommands,
             listLocalServers: desktop?.listLocalServers,
+            remotePreviews: desktop?.remotePreviews,
             historyWorkspaces: desktop?.listLocalServers === undefined ? undefined : scope.workspaces.list,
             captureFiles: desktop?.captureFiles,
             openVoiceSetup: desktop === undefined ? undefined : () => {

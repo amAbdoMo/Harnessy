@@ -5,12 +5,13 @@
  * Requires an interactive Windows desktop and completed Host/Desktop builds.
  * DSH_TEST_DESKTOP_PROJECT selects a prepared runtime in place of the development project.
  * DSH_TEST_STAGING_RUNTIME runs the scenarios against a verified Staging generation.
+ * DSH_TEST_REMOTE_PREVIEW_FIXTURE points to the live SSH fixture's JSON coordinates.
  * The Agent scenario uses an owned Messages provider, genuine Session/tool execution and live consent.
  */
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes, randomUUID, X509Certificate } from 'node:crypto'
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
-import { lstat, readFile, readdir, rmdir, unlink } from 'node:fs/promises'
+import { copyFile, lstat, readFile, readdir, rmdir, unlink } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https'
 import type { Duplex } from 'node:stream'
@@ -38,6 +39,7 @@ import { assertCleanWebsiteExit } from './website-shutdown.fixture.ts'
 const { _electron, chromium, firefox } = createRequire(new URL('../../web/package.json', import.meta.url))('playwright') as typeof import('../../web/node_modules/playwright/index.js')
 const desktopRequire = createRequire(new URL('../package.json', import.meta.url))
 const staging = process.env.DSH_TEST_STAGING_RUNTIME
+const remotePreviewFixture = process.env.DSH_TEST_REMOTE_PREVIEW_FIXTURE
 const desktop = staging === undefined ? dirname(fileURLToPath(new URL('../package.json', import.meta.url))) : join(staging, 'app')
 const electronExecutable = staging === undefined ? desktopRequire('electron') as string : join(staging, 'electron/electron.exe')
 const primaryRuntime = staging === undefined ? join(desktop, '.desktop-build/targets/win-x64/runtime/primary-runtime') : join(staging, 'runtime/primary-runtime')
@@ -848,6 +850,102 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         else cleanupErrors.push(new Error(`Native download and popup test retained diagnostics: ${root}`))
         if (cleanupErrors.length > 0) {
           throw new AggregateError([...(failure === undefined ? [] : [failure]), ...cleanupErrors], 'Native download and popup test failed')
+        }
+      }
+    })
+
+  it.skipIf(process.platform !== 'win32' || remotePreviewFixture === undefined)(
+    'opens an authenticated remote development preview and stages its annotation in the Windows chat draft',
+    { timeout: 180_000, retry: 0 }, async () => {
+      const fixture: unknown = JSON.parse(await readFile(remotePreviewFixture!, 'utf8'))
+      if (typeof fixture !== 'object' || fixture === null || !('alias' in fixture) || typeof fixture.alias !== 'string'
+        || !('port' in fixture) || typeof fixture.port !== 'number' || !Number.isInteger(fixture.port)
+        || fixture.port < 1 || fixture.port > 65535 || !('config' in fixture) || typeof fixture.config !== 'string') {
+        throw new Error('Remote preview fixture requires an SSH alias, web port, and private config path')
+      }
+      const root = mkdtempSync(join(tmpdir(), 'dsh-browser-ssh-preview-'))
+      const env = childEnvironment(root)
+      env.DEEPSEEK_API_KEY = 'fixture-key-not-an-external-credential'
+      const model = websiteModelFixture()
+      let app: ElectronApplication | undefined
+      let failure: unknown
+      try {
+        const sshHome = join(env.USERPROFILE!, '.ssh')
+        mkdirSync(sshHome)
+        await copyFile(fixture.config, join(sshHome, 'config'))
+        const modelUrl = await listen(model.server)
+        await new DesktopProjectManager(resolveDesktopPaths(env.DSH_HOME, env.DSH_DESKTOP_PROFILE_DIR), { dsh: project }).applyRelease()
+        writeFileSync(join(env.DSH_DESKTOP_PROFILE_DIR!, 'cordis.patch.yml'),
+          '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n'
+          + `- id: llm-deepseek\n  disabled: false\n  config:\n    baseURL: ${modelUrl}\n    thinking: disabled\n`
+          + '- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n    reasoningEffort: off\n')
+
+        const desktopApp = await launchBrowserAcceptanceDesktop(env)
+        app = desktopApp
+        const page = await englishBrowserAcceptancePage(desktopApp)
+        const composer = page.locator('[data-composer-input][contenteditable="true"]').last()
+        await composer.fill('Make a chat for the remote preview test. Reply without tools.', { timeout: 60_000 })
+        await composer.press('Enter')
+        await page.locator('[data-chat-turn]').getByText('Website acceptance', { exact: true }).last().waitFor({ timeout: 60_000 })
+        await page.locator('[data-sidebar-right-expand]').click()
+        await page.locator('[data-sidebar-right-guide-entry="browser"]').click()
+        const browser = page.locator('[data-rightbar-col]')
+        const remote = browser.getByRole('region', { name: 'Remote development previews', exact: true })
+        await remote.getByRole('textbox', { name: 'SSH host', exact: true }).fill(fixture.alias)
+        await remote.getByRole('textbox', { name: 'Dev server address', exact: true }).fill(`http://localhost:${fixture.port}/`)
+        await remote.getByRole('button', { name: 'Open preview', exact: true }).click()
+        const guest = await activeBrowserGuest(page)
+        const inspect = (script: string) => desktopApp.evaluate(({ webContents }, { id, script }) =>
+          webContents.fromId(id)!.executeJavaScript(script), { id: guest, script })
+        await expect.poll(() => inspect('document.title')).toBe('Remote Preview Fixture')
+        await expect.poll(() => inspect('document.documentElement.dataset.previewAsset')).toBe('loaded')
+        await expect.poll(() => inspect('document.documentElement.dataset.previewSocket')).toBe('connected')
+        const previewAddress = new URL(await inspect('location.href'))
+        expect(previewAddress.port).not.toBe(String(fixture.port))
+
+        await browser.getByRole('button', { name: 'Annotate page', exact: true }).click()
+        const annotation = browser.getByRole('region', { name: 'Annotate page', exact: true })
+        const canvas = annotation.getByLabel('Page annotation canvas', { exact: true })
+        await canvas.waitFor()
+        const point = await inspect(`(() => {
+          const heading = document.querySelector('#preview-title').getBoundingClientRect()
+          return { x: (heading.x + heading.width / 2) / innerWidth, y: (heading.y + heading.height / 2) / innerHeight }
+        })()`)
+        const bounds = await canvas.boundingBox()
+        if (bounds === null) throw new Error('Annotation canvas is not visible')
+        await page.mouse.click(bounds.x + bounds.width * point.x, bounds.y + bounds.height * point.y)
+        await canvas.locator('rect').waitFor()
+        const note = 'Make the private preview heading clearer'
+        await annotation.getByRole('textbox', { name: 'Describe what to change…', exact: true }).fill(note)
+        await annotation.getByRole('button', { name: 'Add to chat', exact: true }).click()
+        await annotation.waitFor({ state: 'hidden' })
+        expect(await composer.innerText()).toContain(note)
+        expect(await composer.innerText()).toContain('Remote Preview Fixture')
+        const attachment = page.getByRole('img', { name: 'browser-feedback.png', exact: true })
+        await expect.poll(() => attachment.evaluate(image =>
+          image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true)
+        expect((await page.locator('[data-chat-turn]').allTextContents()).join('\n')).not.toContain(note)
+        expect(model.errors).toEqual([])
+
+        await browser.getByRole('button', { name: 'New tab', exact: true }).click()
+        await page.locator('[data-sidebar-right-guide-entry="browser"]').click()
+        const disconnect = remote.getByRole('button', { name: `Disconnect ${fixture.alias}`, exact: true })
+        await disconnect.click()
+        await disconnect.waitFor({ state: 'hidden' })
+        previewAddress.hostname = '127.0.0.1'
+        await expect(fetch(previewAddress, { signal: AbortSignal.timeout(3_000) })).rejects.toMatchObject({
+          cause: { code: 'ECONNREFUSED' },
+        })
+      } catch (error) { failure = error; throw error }
+      finally {
+        model.dispose()
+        const cleanupErrors: unknown[] = []
+        if (app !== undefined) { try { await stopDesktop(app, env) } catch (error) { cleanupErrors.push(error) } }
+        if (model.server.listening) { try { await closeServer(model.server) } catch (error) { cleanupErrors.push(error) } }
+        if (failure === undefined && cleanupErrors.length === 0) await removeOwned(root)
+        else cleanupErrors.push(new Error(`Native remote preview test retained diagnostics: ${root}`))
+        if (cleanupErrors.length > 0) {
+          throw new AggregateError([...(failure === undefined ? [] : [failure]), ...cleanupErrors], 'Native remote preview test failed')
         }
       }
     })

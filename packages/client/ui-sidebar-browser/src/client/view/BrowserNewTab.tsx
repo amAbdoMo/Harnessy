@@ -2,7 +2,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { removeBrowserRecent, type BrowserRecent } from '../browser/browser-recents.ts'
-import type { DesktopWebsiteProfile, DesktopWebsiteProfileId } from '../../types.ts'
+import type { BrowserRemotePreviews, DesktopWebsiteProfile, DesktopWebsiteProfileId } from '../../types.ts'
+import { BrowserRemotePreviewForm } from './BrowserRemotePreviewForm.tsx'
 import { BrowserSiteIcon } from './BrowserSiteIcon.tsx'
 import css from './Browser.module.css'
 
@@ -11,11 +12,12 @@ import css from './Browser.module.css'
  * @param props - local server provider, navigation callback and labels.
  * @returns the start panel or its empty state.
  */
-export function BrowserNewTab({ listLocalServers, project, recents, profiles, open, t }: PropsLocale<'sidebarBrowser'> & {
+export function BrowserNewTab({ listLocalServers, project, recents, profiles, remotePreviews, open, t }: PropsLocale<'sidebarBrowser'> & {
   readonly listLocalServers: () => Promise<readonly string[]>
   readonly project: string | undefined
   readonly recents: readonly BrowserRecent[]
   readonly profiles: readonly DesktopWebsiteProfile[]
+  readonly remotePreviews?: BrowserRemotePreviews | undefined
   readonly open: (url: string, profileId?: DesktopWebsiteProfileId) => void
 }): ReactNode {
   const [servers, setServers] = useState<readonly string[]>([])
@@ -38,7 +40,7 @@ export function BrowserNewTab({ listLocalServers, project, recents, profiles, op
 
   const profileNames = new Map(profiles.map(profile => [profile.id, profile.name]))
   const visits = recents.filter(visit => visit.profileId === undefined || profileNames.has(visit.profileId))
-  if (visits.length === 0 && servers.length === 0) return <div className={css.start}>{t('start')}</div>
+  if (visits.length === 0 && servers.length === 0 && remotePreviews === undefined) return <div className={css.start}>{t('start')}</div>
   const dateFormat = new Intl.DateTimeFormat(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
   return <div className={css.newTab}>
@@ -65,5 +67,6 @@ export function BrowserNewTab({ listLocalServers, project, recents, profiles, op
         <button type="button" className={css.startLink} onClick={() => { open(url) }}>{url}</button>
       </li>)}</ul>
     </section>}
+    {remotePreviews !== undefined && <BrowserRemotePreviewForm previews={remotePreviews} open={open} t={t} />}
   </div>
 }

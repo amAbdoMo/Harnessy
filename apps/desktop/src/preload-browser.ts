@@ -3,7 +3,7 @@ import { ipcRenderer } from 'electron'
 import type {
   DesktopBrowserBridge, DesktopBrowserLeaseId, DesktopWebsiteProfilesBridge, DesktopWebsiteRequestsBridge, DesktopWebsiteHostSnapshot,
   DesktopWebsiteProfileId, DesktopBrowserDefaults, BrowserDataKind, BrowserCaptureFile, DesktopBrowserCaptureFiles,
-  DesktopWebsiteSignInImport,
+  DesktopWebsiteSignInImport, BrowserRemotePreviews,
 } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import { DESKTOP_IPC } from './ipc.ts'
 
@@ -82,6 +82,11 @@ export function createDesktopBrowserBridge(): DesktopBrowserBridge {
     openDevTools: lease => ipcRenderer.invoke(DESKTOP_IPC.browserOpenDevTools, lease) as Promise<void>,
     ...(process.platform === 'win32' ? {
       listLocalServers: () => ipcRenderer.invoke(DESKTOP_IPC.browserListLocalServers) as Promise<readonly string[]>,
+      remotePreviews: {
+        list: () => ipcRenderer.invoke(DESKTOP_IPC.browserListRemotePreviews) as ReturnType<BrowserRemotePreviews['list']>,
+        open: (host, address) => ipcRenderer.invoke(DESKTOP_IPC.browserOpenRemotePreview, host, address) as ReturnType<BrowserRemotePreviews['open']>,
+        close: id => ipcRenderer.invoke(DESKTOP_IPC.browserCloseRemotePreview, id) as Promise<void>,
+      } satisfies BrowserRemotePreviews,
       saveScreenshot: (lease: DesktopBrowserLeaseId, url: string) =>
         ipcRenderer.invoke(DESKTOP_IPC.browserSaveScreenshot, lease, url) as Promise<BrowserCaptureFile>,
       captureFiles: {

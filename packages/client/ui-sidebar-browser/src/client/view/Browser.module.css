@@ -491,6 +491,24 @@
   font-weight: 600;
 }
 
+.remoteForm {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xs-13);
+}
+
+.remoteForm > button {
+  justify-self: start;
+  margin-top: 4px;
+}
+
+.remoteDisconnect {
+  align-self: center;
+  margin-inline-end: 4px;
+}
+
 .startList {
   display: grid;
   gap: 4px;

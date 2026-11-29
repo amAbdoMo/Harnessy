@@ -3,6 +3,15 @@
 /** Maximum accepted address length; this bounds persisted navigation state. */
 export const MAX_BROWSER_URL_LENGTH = 16 * 1024
 
+/**
+ * Identify the temporary loopback addresses issued for SSH previews.
+ * @param address - observed browser address.
+ * @returns whether the address expires with its Desktop preview.
+ */
+export function isRemotePreviewAddress(address: string | undefined): boolean {
+  return address !== undefined && /^http:\/\/remote-preview-[0-9a-f-]{36}\.localhost:\d+\//u.test(address)
+}
+
 /** A normalized Browser navigation target. */
 export type BrowserTarget =
   | { readonly kind: 'https'; readonly url: string; readonly title: string }
