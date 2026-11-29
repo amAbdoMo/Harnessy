@@ -110,6 +110,7 @@ export function useBrowserRecording(pageKey: string | undefined): {
     const chunks: Blob[] = []
     let byteLength = 0
     let documentId: BrowserRecordingDocumentId | undefined
+    let track: CanvasCaptureMediaStreamTrack | undefined
     const frameDelay = 1000 / framesPerSecond
     const fail = (): void => {
       if (current.current !== attempt) return
@@ -123,15 +124,20 @@ export function useBrowserRecording(pageKey: string | undefined): {
         if (current.current !== attempt || attempt.recorder?.state === 'inactive') return
         if (context === null || documentId !== undefined && documentId !== frame.documentId) { fail(); return }
         documentId = frame.documentId
-        const bytes = Uint8Array.from(atob(frame.jpeg), character => character.charCodeAt(0))
+        const binary = atob(frame.jpeg)
+        const bytes = new Uint8Array(binary.length)
+        for (let index = 0; index < bytes.length; index++) bytes[index] = binary.charCodeAt(index)
         const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }))
         try {
           if (current.current !== attempt || attempt.recorder !== undefined && attempt.recorder.state !== 'recording') return
           if (attempt.recorder === undefined) {
             canvas.width = bitmap.width
             canvas.height = bitmap.height
-            attempt.stream = canvas.captureStream(framesPerSecond)
-            const recorder = attempt.recorder = new MediaRecorder(attempt.stream, { mimeType: 'video/webm', videoBitsPerSecond: 2_000_000 })
+            attempt.stream = canvas.captureStream(0)
+            track = attempt.stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack
+            const recorder = attempt.recorder = new MediaRecorder(attempt.stream, {
+              mimeType: 'video/webm', videoBitsPerSecond: framesPerSecond > 30 ? 3_000_000 : 2_000_000,
+            })
             recorder.ondataavailable = ({ data }) => {
               if (current.current !== attempt || data.size === 0) return
               byteLength += data.size
@@ -154,8 +160,9 @@ export function useBrowserRecording(pageKey: string | undefined): {
           }
           context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
           drawMarks(context, canvas, frame.marks, maskedKey)
+          track?.requestFrame()
         } finally { bitmap.close() }
-        attempt.frameTimer = setTimeout(() => { void sample() }, Math.max(4, frameDelay - (performance.now() - started)))
+        attempt.frameTimer = setTimeout(() => { void sample() }, Math.max(0, frameDelay - (performance.now() - started)))
       } catch (_error: unknown) {
         if (attempt.recorder === undefined || attempt.recorder.state === 'recording') fail()
       }

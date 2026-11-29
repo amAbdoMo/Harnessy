@@ -5,7 +5,7 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { BrowserRecordingIndicators } from '../../types.ts'
 import css from './Browser.module.css'
 
-const FRAME_RATES = ['8', '15', '24', '30'] as const
+const FRAME_RATES = ['8', '15', '24', '30', '60'] as const
 const STORAGE_KEY = 'dsh.browser.recording'
 const DEFAULT_SETTINGS: BrowserRecordingSettingsValue = { frameRate: '8', clicks: false, keys: false }
 

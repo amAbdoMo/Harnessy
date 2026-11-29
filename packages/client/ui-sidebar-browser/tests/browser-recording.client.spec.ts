@@ -9,7 +9,11 @@ const FRAME = { documentId: DOCUMENT, jpeg: 'anBlZw==' }
 const streamDescriptor = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'captureStream')
 const stopTrack = vi.fn()
 const drawFrame = vi.fn()
-const captureStream = vi.fn(() => ({ getTracks: () => [{ stop: stopTrack }] }))
+const requestFrame = vi.fn()
+const captureStream = vi.fn(() => {
+  const track = { stop: stopTrack, requestFrame }
+  return { getTracks: () => [track], getVideoTracks: () => [track] }
+})
 
 class FixtureRecorder {
   static isTypeSupported(): boolean { return true }
@@ -36,6 +40,7 @@ class FixtureRecorder {
 beforeEach(() => {
   stopTrack.mockClear()
   drawFrame.mockClear()
+  requestFrame.mockClear()
   captureStream.mockClear()
   vi.stubGlobal('MediaRecorder', FixtureRecorder)
   vi.stubGlobal('createImageBitmap', async () => ({ width: 800, height: 450, close: vi.fn() }))
@@ -88,7 +93,7 @@ it('offers no saved video when native capture fails', async () => {
   hook.unmount()
 })
 
-it('passes the chosen frame rate to the canvas and burns the enabled marks into the frame', async () => {
+it('requests the 60 FPS recording frames after drawing the enabled marks', async () => {
   const arc = vi.fn()
   const fillText = vi.fn()
   const context: Partial<CanvasRenderingContext2D> = {
@@ -98,12 +103,13 @@ it('passes the chosen frame rate to the canvas and burns the enabled marks into 
   vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(context as CanvasRenderingContext2D)
   const hook = renderHook(() => useBrowserRecording('first page'))
   act(() => {
-    hook.result.current.start(async () => ({ ...FRAME, marks: { click: { x: 0.5, y: 0.25 }, key: 'masked' } }), 24, 'Key press')
+    hook.result.current.start(async () => ({ ...FRAME, marks: { click: { x: 0.5, y: 0.25 }, key: 'masked' } }), 60, 'Key press')
   })
   await waitFor(() => { expect(hook.result.current.state?.phase).toBe('recording') })
-  expect(captureStream).toHaveBeenCalledWith(24)
+  expect(captureStream).toHaveBeenCalledWith(0)
   expect(arc).toHaveBeenCalledWith(400, 112.5, 15, 0, 2 * Math.PI)
   expect(fillText).toHaveBeenCalledWith('Key press', 400, 418, 98)
+  expect(requestFrame.mock.invocationCallOrder[0]).toBeGreaterThan(fillText.mock.invocationCallOrder[0]!)
   act(() => { hook.result.current.stop() })
   await waitFor(() => { expect(hook.result.current.state?.phase).toBe('ready') })
   hook.unmount()

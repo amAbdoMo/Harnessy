@@ -197,13 +197,15 @@ async function activeBrowserGuest(page: Page): Promise<number> {
   })
 }
 
-async function playBrowserRecording(app: ElectronApplication, id: number, bytes: Buffer): Promise<void> {
+async function playBrowserRecording(app: ElectronApplication, id: number, bytes: Buffer) {
   expect(bytes.subarray(0, 4).toString('hex')).toBe('1a45dfa3')
   const played = await app.evaluate(({ webContents }, { id, base64 }) => webContents.fromId(id)!.executeJavaScript(`(async () => {
     const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(${JSON.stringify(base64)}), c => c.charCodeAt(0))], { type: 'video/webm' }))
     const video = document.createElement('video')
     video.muted = true
     video.src = url
+    video.style.cssText = 'position:fixed;top:0;left:0;width:240px;z-index:10000'
+    document.body.append(video)
     try {
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(new Error('Recording playback timed out')), 6000)
@@ -214,12 +216,14 @@ async function playBrowserRecording(app: ElectronApplication, id: number, bytes:
           controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true })
         })])
       } finally { clearTimeout(timer) }
-      return { ended: video.ended, width: video.videoWidth, elapsed: video.currentTime }
-    } finally { video.pause(); URL.revokeObjectURL(url) }
+      const { totalVideoFrames, droppedVideoFrames } = video.getVideoPlaybackQuality()
+      return { ended: video.ended, width: video.videoWidth, elapsed: video.currentTime, totalVideoFrames, droppedVideoFrames }
+    } finally { video.pause(); video.remove(); URL.revokeObjectURL(url) }
   })()`, true), { id, base64: bytes.toString('base64') })
   expect(played).toMatchObject({ ended: true, width: expect.any(Number), elapsed: expect.any(Number) })
   expect(played.width).toBeGreaterThan(0)
   expect(played.elapsed).toBeGreaterThan(0.2)
+  return played
 }
 
 function mcpFixture() {
@@ -848,7 +852,7 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
       }
     })
 
-  it.skipIf(process.platform !== 'win32')('saves Windows camera screenshots and Shift-click recordings with file actions', { timeout: 180_000, retry: 0 }, async () => {
+  it.skipIf(process.platform !== 'win32')('saves a Windows camera capture at 60 FPS', { timeout: 180_000, retry: 0 }, async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-browser-camera-'))
     const env = childEnvironment(root)
     env.DEEPSEEK_API_KEY = 'fixture-key-not-an-external-credential'
@@ -865,8 +869,8 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
       await new DesktopProjectManager(resolveDesktopPaths(env.DSH_HOME, env.DSH_DESKTOP_PROFILE_DIR), { dsh: project }).applyRelease()
       writeFileSync(join(env.DSH_DESKTOP_PROFILE_DIR!, 'cordis.patch.yml'),
         '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n'
-        + `- id: llm-deepseek\n  disabled: false\n  config:\n    baseURL: ${modelUrl}\n    thinking: disabled\n`
-        + '- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n    reasoningEffort: off\n')
+      + `- id: llm-deepseek\n  disabled: false\n  config:\n    baseURL: ${modelUrl}\n    thinking: disabled\n`
+      + '- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n    reasoningEffort: off\n')
       const desktopApp = await launchBrowserAcceptanceDesktop(env)
       app = desktopApp
       const copiedImage = join(root, 'copied.png')
@@ -927,21 +931,35 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
       expect(await readFile(copiedImage)).toEqual(image)
       await verifyFileActions(png)
 
+      const settings = await openBrowserSettings(page)
+      const frameRate = settings.getByRole('combobox', { name: 'Frame rate', exact: true })
+      await frameRate.click()
+      await page.getByRole('option', { name: '60 FPS', exact: true }).click()
+      expect(await frameRate.innerText()).toContain('60 FPS')
+      await settings.getByRole('button', { name: 'Close', exact: true }).click()
       await camera.click({ modifiers: ['Shift'] })
       const stop = browser.getByRole('button', { name: 'Stop and save recording', exact: true })
       await stop.waitFor()
       await desktopApp.evaluate(({ webContents }, id) => webContents.fromId(id)!.executeJavaScript(`new Promise(resolve => {
-        let steps = 0
-        const timer = setInterval(() => {
-          document.body.style.backgroundColor = steps % 2 === 0 ? '#dff' : '#fdf'
-          if (++steps === 6) { clearInterval(timer); resolve() }
-        }, 165)
-      })`), guest)
+      const started = performance.now()
+      const draw = (now) => {
+        const elapsed = now - started
+        document.body.style.backgroundColor = 'hsl(' + (elapsed / 4) % 360 + ' 65% 65%)'
+        document.querySelector('h1').style.transform = 'translateY(' + (elapsed / 8) % 200 + 'px)'
+        if (elapsed < 2500) requestAnimationFrame(draw)
+        else resolve()
+      }
+      requestAnimationFrame(draw)
+    })`), guest)
       await stop.click()
       await captureNotice('Recording saved.').waitFor()
       expect(await copyImage.count()).toBe(0)
       const video = await savedFile('.webm')
-      await playBrowserRecording(desktopApp, guest, await readFile(video))
+      const playback = await playBrowserRecording(desktopApp, guest, await readFile(video))
+      expect(playback.elapsed).toBeGreaterThan(2.4)
+      const playedFramesPerSecond = (playback.totalVideoFrames - playback.droppedVideoFrames) / playback.elapsed
+      expect(playedFramesPerSecond).toBeGreaterThan(30)
+      console.info('60 FPS WebM playback', { ...playback, playedFramesPerSecond })
       await verifyFileActions(video)
       expect(model.errors).toEqual([])
     } catch (error) { failure = error; throw error }
