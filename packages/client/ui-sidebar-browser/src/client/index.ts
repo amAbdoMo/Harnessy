@@ -248,6 +248,7 @@ export function apply(ctx: Context): void {
               openTabs.getSnapshot().some(tab => tab.sessionId === sessionId && tab.tabId === tabId), () => websiteProfiles.getSnapshot()),
             profiles: profileCommands,
             listLocalServers: desktop?.listLocalServers,
+            historyWorkspaces: desktop?.listLocalServers === undefined ? undefined : scope.workspaces.list,
             captureFiles: desktop?.captureFiles,
             addFeedback: desktop === undefined ? undefined : (file, text) => {
               const actx = scope.sessions.scope(sessionId)
@@ -296,5 +297,7 @@ export function apply(ctx: Context): void {
   }
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab.title', key: BROWSER_ID, store, locale: namespace,
+    inject: sessionId => ({ historySessionId: sessionId,
+      historyWorkspaces: desktop?.listLocalServers === undefined ? undefined : ctx.get('workspaces')?.list }),
   }, BrowserTitle)), 'ui-sidebar-browser.title')
 }

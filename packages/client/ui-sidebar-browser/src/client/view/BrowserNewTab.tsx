@@ -1,7 +1,8 @@
 /** Windows start surface for ordinary Browser tabs. */
 import { useEffect, useState, type ReactNode } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import { readBrowserRecents, removeBrowserRecent } from '../browser/browser-recents.ts'
+import { removeBrowserRecent, type BrowserRecent } from '../browser/browser-recents.ts'
+import { BrowserSiteIcon } from './BrowserSiteIcon.tsx'
 import css from './Browser.module.css'
 
 /**
@@ -9,11 +10,12 @@ import css from './Browser.module.css'
  * @param props - local server provider, navigation callback and labels.
  * @returns the start panel or its empty state.
  */
-export function BrowserNewTab({ listLocalServers, open, t }: PropsLocale<'sidebarBrowser'> & {
+export function BrowserNewTab({ listLocalServers, project, recents, open, t }: PropsLocale<'sidebarBrowser'> & {
   readonly listLocalServers: () => Promise<readonly string[]>
+  readonly project: string | undefined
+  readonly recents: readonly BrowserRecent[]
   readonly open: (url: string) => void
 }): ReactNode {
-  const [recents, setRecents] = useState(readBrowserRecents)
   const [servers, setServers] = useState<readonly string[]>([])
   useEffect(() => {
     let active = true
@@ -37,12 +39,13 @@ export function BrowserNewTab({ listLocalServers, open, t }: PropsLocale<'sideba
   return <div className={css.newTab}>
     {recents.length > 0 && <section aria-label={t('start.recent')}>
       <h2>{t('start.recent')}</h2>
-      <ul className={css.startList}>{recents.map(({ url, title }) => <li key={url}>
+      <ul className={css.startList}>{recents.map(({ url, title, icon }) => <li key={url}>
         <button type="button" className={css.startLink} onClick={() => { open(url) }}>
-          <span>{title}</span><small>{url}</small>
+          <span className={css.startSite}><BrowserSiteIcon icon={icon} className={css.startIcon} />
+            <span>{title}{' '}<small>{url}</small></span></span>
         </button>
         <button type="button" className={css.startRemove} title={t('start.removeRecent', { title })}
-          aria-label={t('start.removeRecent', { title })} onClick={() => { setRecents(removeBrowserRecent(url)) }}>×</button>
+          aria-label={t('start.removeRecent', { title })} onClick={() => { if (project !== undefined) removeBrowserRecent(project, url) }}>×</button>
       </li>)}</ul>
     </section>}
     {servers.length > 0 && <section aria-label={t('start.servers')}>

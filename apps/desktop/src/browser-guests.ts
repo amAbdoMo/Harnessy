@@ -11,6 +11,7 @@ import { DesktopWebsiteProfiles, type DesktopWebsiteAccount, type DesktopWebsite
 import { WebsiteProfileError } from './website-profile-errors.ts'
 import { saveWebsiteDownload } from './browser-website-download.ts'
 import { bindWebsitePopup, websitePopupOptions } from './browser-website-popup.ts'
+import { readBrowserFavicon } from './browser-favicon.ts'
 
 const POPUP_GESTURE_MS = 5_000
 
@@ -688,6 +689,7 @@ export class DesktopBrowserGuests {
     let closing = false
     let closeIssued = false
     let bootstrapFinished = false
+    let faviconRequest: AbortController | undefined
     let resolveDestroyed!: () => void
     const settled = new Promise<void>((resolve) => { resolveDestroyed = resolve })
     const stopBootstrap = (): void => {
@@ -699,6 +701,7 @@ export class DesktopBrowserGuests {
     }
     const requestClose = (): void => {
       closing = true
+      faviconRequest?.abort()
       releaseCertificates()
       stopBootstrap()
       if (closeIssued || guest.isDestroyed()) return
@@ -723,6 +726,7 @@ export class DesktopBrowserGuests {
       this.releaseInput(bound.lease)
     }
     const destroyed = (): void => {
+      faviconRequest?.abort()
       stopBootstrap()
       nativeGuests.delete(native)
       this.nativeGuests.delete(native)
@@ -839,6 +843,22 @@ export class DesktopBrowserGuests {
       match.lease.resolveAttachment?.(guest)
       match.lease.resolveAttachment = undefined
       if (!usable()) { if (match.lease.release === undefined) close(); return }
+      if (process.platform === 'win32' && this.websiteActions !== undefined
+        && match.lease.profile === undefined && match.lease.privateBrowsing !== true) {
+        guest.on('did-start-navigation', (event) => { if (event.isMainFrame && !event.isSameDocument) faviconRequest?.abort() })
+        guest.on('page-favicon-updated', (_event, icons) => {
+          if (!usable()) return
+          const address = guest.getURL()
+          if (!this.allowedNavigation(address)) return
+          faviconRequest?.abort()
+          const request = new AbortController()
+          faviconRequest = request
+          void readBrowserFavicon(guest.session, new URL(address).origin, icons, request.signal).then((icon) => {
+            if (icon === undefined || request.signal.aborted || !usable() || guest.getURL() !== address) return
+            owner.send(DESKTOP_IPC.browserFavicon, match.id, address, icon)
+          }).catch((_error: unknown) => { /* A disposed tab cannot receive an icon. */ })
+        })
+      }
       let disposeInput: () => void
       try { disposeInput = attachInput(guest, match.id) }
       catch (_error: unknown) { invalidate(); close(); return }

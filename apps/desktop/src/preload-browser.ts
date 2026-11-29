@@ -101,6 +101,13 @@ export function createDesktopBrowserBridge(): DesktopBrowserBridge {
         ipcRenderer.on(DESKTOP_IPC.browserPopoutChanged, receive)
         return () => { ipcRenderer.removeListener(DESKTOP_IPC.browserPopoutChanged, receive) }
       },
+      onFavicon: (lease: DesktopBrowserLeaseId, listener: (url: string, icon: string) => void) => {
+        const receive = (_event: unknown, id: unknown, url: unknown, icon: unknown): void => {
+          if (id === lease && typeof url === 'string' && typeof icon === 'string') listener(url, icon)
+        }
+        ipcRenderer.on(DESKTOP_IPC.browserFavicon, receive)
+        return () => { ipcRenderer.removeListener(DESKTOP_IPC.browserFavicon, receive) }
+      },
     } : {}),
     capture: lease => ipcRenderer.invoke(DESKTOP_IPC.browserCapture, lease) as ReturnType<NonNullable<DesktopBrowserBridge['capture']>>,
     captureRecordingFrame: (lease, url, documentId, indicators) => ipcRenderer.invoke(

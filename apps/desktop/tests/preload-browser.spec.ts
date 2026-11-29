@@ -22,7 +22,7 @@ beforeEach(() => { ipc.on.mockClear(); ipc.invoke.mockClear() })
 it('exposes no arbitrary IPC, native objects, or Agent control through profile-wide permissions', async () => {
   const bridge = createDesktopBrowserBridge()
   const windows = process.platform === 'win32'
-    ? ['captureFiles', 'clearData', 'listLocalServers', 'onPopoutChanged', 'saveScreenshot', 'setAppearance', 'setPopout'] : []
+    ? ['captureFiles', 'clearData', 'listLocalServers', 'onFavicon', 'onPopoutChanged', 'saveScreenshot', 'setAppearance', 'setPopout'] : []
   expect(Object.keys(bridge).sort()).toEqual([
     'acquire', 'beginPhoneShare', 'beginRemoteShare', 'bind', 'capture', 'captureRecordingFrame', 'command', 'completeOpen', 'control', 'endRemoteShare',
     'onAgentOpen', 'onControlChanged', 'onOpenRequested', 'onReacquireRequested', 'onRemoteShareEnded', 'openDevTools',

@@ -39,7 +39,8 @@ import { canRecordBrowser, useBrowserRecording } from './useBrowserRecording.ts'
 import { readBrowserRecordingSettings } from './BrowserRecordingSettings.tsx'
 import { useBrowserShare } from './useBrowserShare.ts'
 import { BrowserNewTab } from './BrowserNewTab.tsx'
-import { recordBrowserRecent } from '../browser/browser-recents.ts'
+import { findBrowserRecentIcon, recordBrowserRecent } from '../browser/browser-recents.ts'
+import { BrowserSiteIcon, useBrowserHistoryProject, useBrowserRecents } from './BrowserSiteIcon.tsx'
 import type {} from './BrowserProfilePicker.tsx'
 import css from './Browser.module.css'
 
@@ -181,10 +182,14 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
     ? `${state?.addressRevision ?? 0}:${target.url}` : undefined
   const findAvailable = visiblePageKey !== undefined && !frame.loading
   const listLocalServers = !privateBrowsing && profileId === undefined ? props.listLocalServers : undefined
+  const project = useBrowserHistoryProject(listLocalServers === undefined ? undefined : props.historyWorkspaces, props.sessionId)
+  const recents = useBrowserRecents(project)
   const visited = listLocalServers !== undefined && findAvailable ? frame.target : undefined
+  const favicon = frame.favicon?.url === visited?.url ? frame.favicon?.icon : undefined
   useEffect(() => {
-    if (visited !== undefined) recordBrowserRecent(visited)
-  }, [visited])
+    if (project !== undefined && visited !== undefined) recordBrowserRecent(project, visited, favicon)
+  }, [project, visited, favicon])
+  const currentIcon = favicon ?? findBrowserRecentIcon(recents, target?.url)
   const findUrl = findAvailable ? target?.url : undefined
   const openFind = useCallback(() => {
     if (findUrl === undefined) return
@@ -296,10 +301,14 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
             </button>
           </Tooltip>
           <div className={css.addressBox}>
+            {currentIcon !== undefined && <BrowserSiteIcon icon={currentIcon} className={css.addressIcon} />}
             <BrowserAddressSuggestions value={draft}
-              recent={tab.visible && profileId === undefined && !incognito ? state?.recentNavigations ?? [] : []}
+              recent={tab.visible && profileId === undefined && !incognito
+                ? listLocalServers === undefined ? state?.recentNavigations ?? [] : recents : []}
+              useSiteIcons={listLocalServers !== undefined}
               label={t('address.placeholder')} suggestionsLabel={t('address.suggestions')}
-              inputClassName={[css.address, unknown ? css.addressUnknown : ''].filter(Boolean).join(' ')}
+              inputClassName={[css.address, unknown ? css.addressUnknown : '', currentIcon === undefined ? '' : css.addressWithIcon]
+                .filter(Boolean).join(' ')}
               disabled={humanAccessBlocked} onChange={setDraft}
               onCommit={(url) => { if (!humanAccessBlocked) { setDraft(url); loadUrl(tab.id, url) } }} />
             {unknown && <span className={css.addressChanged}>{t('address.changed')}</span>}
@@ -414,7 +423,8 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
           </section>}
           {tab.visible && listLocalServers !== undefined && target === undefined && !frame.loading && error === undefined
             && mountEpoch !== 0 && initialUrl.current === undefined
-            ? <BrowserNewTab listLocalServers={listLocalServers} open={(url) => { loadUrl(tab.id, url) }} t={t} />
+            ? <BrowserNewTab listLocalServers={listLocalServers} project={project} recents={recents}
+              open={(url) => { loadUrl(tab.id, url) }} t={t} />
             : restoreTarget === undefined && (target === undefined || frame.loading) && error === undefined &&
             <div className={css.placeholder}>
               <div className={css.start}>{t(target === undefined ? 'start' : 'loading')}</div>

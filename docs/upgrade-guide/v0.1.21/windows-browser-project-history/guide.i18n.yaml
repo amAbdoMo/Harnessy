@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.1.21/windows-browser-project-history/guide.md
+/:
+  en: c0d5d070f6f814ab
+  zh: 832cb3f54b728c5e
+/windows-browser-project-history:
+  en: 6536a9b0206e1faf
+  zh: c415488fcf3507f5
+/windows-browser-project-history/change:
+  en: df514df645fbf178
+  zh: e60a548ada45907f
+/windows-browser-project-history/migration:
+  en: ca1d1f32af337644
+  zh: b80e2d8d9c21e984

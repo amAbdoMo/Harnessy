@@ -2,6 +2,7 @@
 import { createSnapshotStore, type BoundActions, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { WorkspaceSource } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { BrowserAnnotationCapture, BrowserPickedElement, BrowserTabStatus, DesktopWebsiteProfileId, DesktopWebsiteRequestId } from '../../types.ts'
 import type { BrowserRecordingDocumentId, BrowserRecordingFrame, BrowserRecordingIndicators } from '../../types.ts'
 import type { BrowserDataKind, DesktopBrowserDefaults } from '../../types.ts'
@@ -466,6 +467,8 @@ export interface BrowserTabControllers {
 
 /** Plain Slot callbacks and framework-bound state sources, not a desktop protocol. */
 export interface BrowserInjected extends BrowserTabControllers {
+  /** Authoritative history ownership on Windows. */
+  readonly historyWorkspaces?: WorkspaceSource | undefined
   /** Capture file handling, available on Windows Desktop. */
   readonly captureFiles?: DesktopBrowserCaptureFiles | undefined
   /** @returns reachable local web server addresses when the carrier supports the Windows start page. */

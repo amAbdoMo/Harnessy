@@ -314,6 +314,9 @@ export interface DesktopBrowserBridge {
   setPopout?(lease: DesktopBrowserLeaseId, open: boolean): Promise<void>
   /** @param lease - source guest. @param listener - viewer visibility change. @returns an unsubscribe callback. */
   onPopoutChanged?(lease: DesktopBrowserLeaseId, listener: (open: boolean) => void): () => void
+  /** @param lease - exact guest. @param listener - committed page address and a bounded PNG data URL.
+   * @returns a subscription disposer. */
+  onFavicon?(lease: DesktopBrowserLeaseId, listener: (url: string, icon: string) => void): () => void
   /** Capture the exact mounted native page for human annotations. */
   capture?(lease: DesktopBrowserLeaseId): Promise<BrowserAnnotationCapture>
   /** @param lease - exact human-controlled ordinary tab. @param url - its expected page. @returns its saved PNG. */

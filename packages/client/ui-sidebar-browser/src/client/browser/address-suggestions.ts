@@ -20,7 +20,8 @@ export function rememberBrowserAddress(recent: readonly BrowserTarget[], target:
  * @param query - the current address-bar text, or an empty string to show all entries.
  * @returns at most the newest ten matching targets.
  */
-export function filterBrowserAddresses(recent: readonly BrowserTarget[], query: string): readonly BrowserTarget[] {
+export function filterBrowserAddresses<T extends BrowserTarget>(recent: readonly T[], query: string): readonly T[] {
   const needle = query.trim().toLowerCase()
-  return recent.filter(entry => entry.url.toLowerCase().includes(needle)).slice(0, MAX_RECENT_BROWSER_ADDRESSES)
+  return recent.filter(entry => entry.url.toLowerCase().includes(needle) || entry.title.toLowerCase().includes(needle))
+    .slice(0, MAX_RECENT_BROWSER_ADDRESSES)
 }

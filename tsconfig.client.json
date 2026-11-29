@@ -21,6 +21,7 @@
     "apps/desktop/src/keybindings.ts",
     "apps/desktop/src/browser-guests.ts",
     "apps/desktop/src/browser-certificates.ts",
+    "apps/desktop/src/browser-favicon.ts",
     "apps/desktop/src/browser-human-command.ts",
     "apps/desktop/src/browser-preview-viewport.ts",
     "apps/desktop/src/browser-website-download.ts",

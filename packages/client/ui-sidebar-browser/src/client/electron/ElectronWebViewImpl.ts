@@ -438,6 +438,12 @@ export class ElectronWebViewImpl implements BrowserFrame {
     const unsubscribePopout = this.store.getSnapshot().popoutOpen === undefined ? undefined
       : this.bridge.onPopoutChanged?.(reservation.lease, (open) => { this.store.set({ ...this.store.getSnapshot(), popoutOpen: open }) })
     if (unsubscribePopout !== undefined) signal.addEventListener('abort', unsubscribePopout, { once: true })
+    const unsubscribeFavicon = this.bridge.onFavicon?.(reservation.lease, (url, icon) => {
+      if (signal.aborted || this.element !== element || !this.ready || element.getURL() !== url) return
+      const current = this.store.getSnapshot()
+      this.store.set({ ...current, favicon: { url, icon } })
+    })
+    if (unsubscribeFavicon !== undefined) signal.addEventListener('abort', unsubscribeFavicon, { once: true })
     element.addEventListener('dom-ready', () => {
       if (this.options.sessionId === undefined || this.bridge.bind === undefined || this.privateBrowsing) {
         this.requests?.bind(binding)

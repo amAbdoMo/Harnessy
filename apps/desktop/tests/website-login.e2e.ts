@@ -960,74 +960,137 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
     }
   })
 
-  it.skipIf(process.platform !== 'win32')('discovers a Windows dev server and keeps recent pages after restart', { timeout: 240_000, retry: 0 }, async () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-browser-start-'))
-    const env = childEnvironment(root)
-    env.DEEPSEEK_API_KEY = 'fixture-key-not-an-external-credential'
-    const model = websiteModelFixture()
-    const website = createServer((_request, response) => {
-      response.setHeader('content-type', 'text/html; charset=utf-8')
-      response.end('<!doctype html><title>Local discovery fixture</title><h1>Local discovery fixture</h1>')
-    })
-    let app: ElectronApplication | undefined
-    let failure: unknown
-    const startPage = async (): Promise<Page> => {
-      app = await launchBrowserAcceptanceDesktop(env)
-      const page = await englishBrowserAcceptancePage(app)
-      const composer = page.locator('[data-composer-input][contenteditable="true"]').last()
-      await composer.waitFor({ timeout: 120_000 })
-      await composer.fill('Create a chat for the browser start page. Reply without tools.')
-      await composer.press('Enter')
-      await page.locator('[data-chat-turn]').getByText('Website acceptance', { exact: true }).last().waitFor({ timeout: 60_000 })
-      const expand = page.locator('[data-sidebar-right-expand]')
-      if (await expand.isVisible()) await expand.click()
-      const guide = page.locator('[data-sidebar-right-guide-entry="browser"]')
-      if (!await guide.isVisible()) await page.locator('[data-rightbar-col]').getByRole('button', { name: 'New tab', exact: true }).click()
-      await guide.click()
-      return page
-    }
-    const verifyPage = async (page: Page, url: string): Promise<void> => {
-      const guest = await activeBrowserGuest(page)
-      await expect.poll(() => app!.evaluate(({ webContents }, id) => {
-        const contents = webContents.fromId(id)!
-        return { url: contents.getURL(), title: contents.getTitle() }
-      }, guest)).toEqual({ url, title: 'Local discovery fixture' })
-    }
-    try {
-      const modelUrl = await listen(model.server)
-      await new DesktopProjectManager(resolveDesktopPaths(env.DSH_HOME, env.DSH_DESKTOP_PROFILE_DIR), { dsh: project }).applyRelease()
-      writeFileSync(join(env.DSH_DESKTOP_PROFILE_DIR!, 'cordis.patch.yml'),
-        '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n'
+  it.skipIf(process.platform !== 'win32')('keeps Windows browser history and site icons separate by project after restart',
+    { timeout: 240_000, retry: 0 }, async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-browser-start-'))
+      const env = childEnvironment(root)
+      env.DEEPSEEK_API_KEY = 'fixture-key-not-an-external-credential'
+      const model = websiteModelFixture()
+      const projects = [
+        { name: 'History Alpha', title: 'Local discovery fixture', page: '/', icon: '/alpha.png',
+          png: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4oOFGEmIY1TCqwW3YagAAvHheEIkeFWoAAAAASUVORK5CYII=' },
+        { name: 'History Bravo', title: 'Private project page', page: '/bravo', icon: '/bravo.png',
+          png: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGOQS7lEEmIY1TCq4dKw1QAADYhUENC+wkgAAAAASUVORK5CYII=' },
+      ] as const
+      const website = createServer((request, response) => {
+        const icon = projects.find(project => project.icon === request.url)
+        if (icon !== undefined) {
+          response.setHeader('content-type', 'image/png')
+          response.end(Buffer.from(icon.png, 'base64'))
+          return
+        }
+        const page = request.url?.split('?')[0] === '/bravo' ? projects[1] : projects[0]
+        response.setHeader('content-type', 'text/html; charset=utf-8')
+        response.end(`<!doctype html><title>${page.title}</title><link rel="icon" href="${page.icon}"><h1>${page.title}</h1>`)
+      })
+      let app: ElectronApplication | undefined
+      let failure: unknown
+      const openBrowser = async (page: Page, name: string): Promise<void> => {
+        const start = page.getByRole('button', { name: `New session in ${name}`, exact: true })
+        await page.getByRole('treeitem').filter({ has: start }).last().hover()
+        await start.click()
+        const composer = page.locator('[data-composer-input][contenteditable="true"]').last()
+        await composer.waitFor({ timeout: 120_000 })
+        await composer.fill(`Create a chat in ${name} for the browser start page. Reply without tools.`)
+        await composer.press('Enter')
+        await page.locator('[data-chat-turn]').getByText('Website acceptance', { exact: true }).last().waitFor({ timeout: 60_000 })
+        const expand = page.locator('[data-sidebar-right-expand]')
+        if (await expand.isVisible()) await expand.click()
+        const guide = page.locator('[data-sidebar-right-guide-entry="browser"]')
+        if (!await guide.isVisible()) await page.locator('[data-rightbar-col]').getByRole('button', { name: 'New tab', exact: true }).click()
+        await guide.click()
+      }
+      const verifyPage = async (page: Page, url: string, title: string): Promise<void> => {
+        const guest = await activeBrowserGuest(page)
+        await expect.poll(() => app!.evaluate(({ webContents }, id) => {
+          const contents = webContents.fromId(id)!
+          return { url: contents.getURL(), title: contents.getTitle() }
+        }, guest)).toEqual({ url, title })
+      }
+      const iconFor = async (locator: Locator): Promise<string> => {
+        const image = locator.locator('img[src^="data:image/png;base64,"]').first()
+        await image.waitFor()
+        await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(16)
+        return (await image.getAttribute('src')) ?? ''
+      }
+      const address = (page: Page) => page.locator('[data-rightbar-col] input[aria-label="Enter an HTTP(S) address"]')
+      try {
+        const modelUrl = await listen(model.server)
+        await new DesktopProjectManager(resolveDesktopPaths(env.DSH_HOME, env.DSH_DESKTOP_PROFILE_DIR), { dsh: project }).applyRelease()
+        writeFileSync(join(env.DSH_DESKTOP_PROFILE_DIR!, 'cordis.patch.yml'),
+          '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n'
         + `- id: llm-deepseek\n  disabled: false\n  config:\n    baseURL: ${modelUrl}\n    thinking: disabled\n`
         + '- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n    reasoningEffort: off\n')
-      const page = await startPage()
-      const url = `${await listen(website)}/`
-      await page.getByRole('region', { name: 'Local servers', exact: true })
-        .getByRole('button', { name: url, exact: true }).click({ timeout: 45_000 })
-      await verifyPage(page, url)
-      await stopDesktop(app!, env)
-      app = undefined
+        const active = await launchBrowserAcceptanceDesktop(env)
+        app = active
+        const page = await englishBrowserAcceptancePage(active)
+        for (const project of projects) {
+          const path = join(root, project.name)
+          mkdirSync(path)
+          await active.evaluate(({ dialog }, directory) => {
+            const open = dialog.showOpenDialog
+            dialog.showOpenDialog = async () => {
+              dialog.showOpenDialog = open
+              return { canceled: false, filePaths: [directory] }
+            }
+          }, path)
+          await page.getByRole('button', { name: 'Add workspace', exact: true }).click()
+          await page.getByRole('button', { name: `New session in ${project.name}`, exact: true }).waitFor({ state: 'attached' })
+        }
+        await openBrowser(page, projects[0].name)
+        const origin = await listen(website)
+        const url = origin + '/'
+        await page.getByRole('region', { name: 'Local servers', exact: true })
+          .getByRole('button', { name: url, exact: true }).click({ timeout: 45_000 })
+        await verifyPage(page, url, projects[0].title)
+        await address(page).focus()
+        const suggestions = page.getByRole('listbox', { name: 'Recent pages', exact: true })
+        const alphaIcon = await iconFor(suggestions.getByRole('option', { name: url, exact: true }))
+        await address(page).press('Escape')
+        await openBrowser(page, projects[1].name)
+        await address(page).focus()
+        expect(await suggestions.getByRole('option', { name: url, exact: true }).count()).toBe(0)
+        const bravoUrl = origin + projects[1].page
+        await address(page).fill(bravoUrl + '?private=omitted')
+        await address(page).press('Enter')
+        await verifyPage(page, bravoUrl + '?private=omitted', projects[1].title)
+        await address(page).blur()
+        await address(page).focus()
+        const bravoIcon = await iconFor(suggestions.getByRole('option', { name: bravoUrl, exact: true }))
+        expect(bravoIcon).not.toBe(alphaIcon)
+        expect(await suggestions.getByRole('option', { name: url, exact: true }).count()).toBe(0)
+        await address(page).press('Escape')
+        await stopDesktop(app!, env)
+        app = undefined
 
-      const reopened = await startPage()
-      const recent = reopened.getByRole('region', { name: 'Recently used', exact: true })
-      await recent.getByRole('button', { name: `Local discovery fixture ${url}`, exact: true }).click()
-      await verifyPage(reopened, url)
-      expect(model.errors).toEqual([])
-    } catch (error) { failure = error; throw error }
-    finally {
-      model.dispose()
-      const cleanupErrors: unknown[] = []
-      if (app !== undefined) { try { await stopDesktop(app, env) } catch (error) { cleanupErrors.push(error) } }
-      for (const server of [website, model.server]) {
-        if (server.listening) { try { await closeServer(server) } catch (error) { cleanupErrors.push(error) } }
+        app = await launchBrowserAcceptanceDesktop(env)
+        const reopened = await englishBrowserAcceptancePage(app)
+        for (const [index, project] of projects.entries()) {
+          await openBrowser(reopened, project.name)
+          const recent = reopened.getByRole('region', { name: 'Recently used', exact: true })
+          const destination = origin + project.page
+          const entry = recent.getByRole('button', { name: `${project.title} ${destination}`, exact: true })
+          expect(await iconFor(entry)).toBe(index === 0 ? alphaIcon : bravoIcon)
+          expect(await recent.getByRole('button', { name: new RegExp(projects[1 - index]!.title, 'u') }).count()).toBe(0)
+          await entry.click()
+          await verifyPage(reopened, destination, project.title)
+        }
+        expect(model.errors).toEqual([])
+      } catch (error) { failure = error; throw error }
+      finally {
+        model.dispose()
+        const cleanupErrors: unknown[] = []
+        if (app !== undefined) { try { await stopDesktop(app, env) } catch (error) { cleanupErrors.push(error) } }
+        for (const server of [website, model.server]) {
+          if (server.listening) { try { await closeServer(server) } catch (error) { cleanupErrors.push(error) } }
+        }
+        if (failure === undefined && cleanupErrors.length === 0) await removeOwned(root)
+        else cleanupErrors.push(new Error(`Native browser start acceptance retained diagnostics: ${root}`))
+        if (cleanupErrors.length > 0) {
+          throw new AggregateError([...(failure === undefined ? [] : [failure]), ...cleanupErrors], 'Native browser start acceptance failed')
+        }
       }
-      if (failure === undefined && cleanupErrors.length === 0) await removeOwned(root)
-      else cleanupErrors.push(new Error(`Native browser start acceptance retained diagnostics: ${root}`))
-      if (cleanupErrors.length > 0) {
-        throw new AggregateError([...(failure === undefined ? [] : [failure]), ...cleanupErrors], 'Native browser start acceptance failed')
-      }
-    }
-  })
+    })
 
   it('opens new Browser tabs with saved defaults before and after restarting Desktop', { timeout: 300_000, retry: 0 }, async () => {
     expect(process.platform).toBe('win32')

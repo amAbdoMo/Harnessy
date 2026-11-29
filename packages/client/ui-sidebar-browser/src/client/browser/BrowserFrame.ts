@@ -38,6 +38,8 @@ export interface BrowserFrameState {
   readonly recordingSupported?: boolean
   readonly remoteShareSupported?: boolean
   readonly phoneShareSupported?: boolean
+  /** Native icon captured for one committed address. */
+  readonly favicon?: { readonly url: string; readonly icon: string } | undefined
   readonly target: BrowserTarget | undefined
   readonly address: 'empty' | 'requested' | 'observed' | 'unknown'
   readonly loading: boolean

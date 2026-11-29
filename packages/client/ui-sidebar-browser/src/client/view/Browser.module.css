@@ -118,6 +118,18 @@
   opacity: 0;
 }
 
+.addressWithIcon {
+  padding-inline-start: 30px;
+}
+
+.addressIcon {
+  position: absolute;
+  inset-inline-start: 9px;
+  top: 7px;
+  z-index: 1;
+  pointer-events: none;
+}
+
 .addressBox:focus-within .addressGo {
   visibility: visible;
   opacity: 1;
@@ -517,8 +529,20 @@
 }
 
 .startLink small {
+  display: block;
   color: var(--dsw-alias-label-secondary);
   font: var(--dsw-font-xxs-12);
+}
+
+.startSite {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.startIcon {
+  flex: none;
 }
 
 .startRemove {

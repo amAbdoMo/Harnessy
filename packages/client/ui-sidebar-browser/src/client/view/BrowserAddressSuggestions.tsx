@@ -3,14 +3,16 @@ import { useId, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { MenuSurface, useAnchoredPosition, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { BrowserTarget } from '../browser/url.ts'
+import type { BrowserRecent } from '../browser/browser-recents.ts'
 import { filterBrowserAddresses } from '../browser/address-suggestions.ts'
+import { BrowserSiteIcon } from './BrowserSiteIcon.tsx'
 import css from './BrowserAddressSuggestions.module.css'
 
 /** Address suggestion input props supplied by the current Browser tab. */
 export interface BrowserAddressSuggestionsProps {
   readonly value: string
-  readonly recent: readonly BrowserTarget[]
+  readonly recent: readonly BrowserRecent[]
+  readonly useSiteIcons?: boolean
   readonly label: string
   readonly suggestionsLabel: string
   readonly inputClassName: string
@@ -24,7 +26,7 @@ export interface BrowserAddressSuggestionsProps {
  * @param props - current address and tab-local navigation.
  * @returns the address field and its suggestions.
  */
-export function BrowserAddressSuggestions({ value, recent, label, suggestionsLabel, inputClassName, disabled,
+export function BrowserAddressSuggestions({ value, recent, useSiteIcons, label, suggestionsLabel, inputClassName, disabled,
   onChange, onCommit }: BrowserAddressSuggestionsProps): ReactNode {
   const listId = useId()
   const rootRef = useRef<HTMLSpanElement>(null)
@@ -121,6 +123,7 @@ export function BrowserAddressSuggestions({ value, recent, label, suggestionsLab
                 onMouseDown={(event) => { event.preventDefault() }}
                 onClick={() => { commit(target.url) }}
               >
+                {useSiteIcons === true && <BrowserSiteIcon icon={target.icon} className={css.optionIcon} />}
                 <span className={css.optionLabel}>{target.url}</span>
               </div>
             ))}
