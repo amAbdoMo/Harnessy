@@ -12,7 +12,11 @@ const empty: readonly BrowserRecent[] = []
 const listeners = new Set<() => void>()
 let projects: ReadonlyMap<string, readonly BrowserRecent[]> | undefined
 
-/** @param value - native or persisted image. @returns a bounded inline PNG safe for the shell. */
+/**
+ * Validate the image before the shell renders it.
+ * @param value - native or persisted image.
+ * @returns a bounded inline PNG, when valid.
+ */
 export function browserSiteIcon(value: unknown): string | undefined {
   return typeof value === 'string' && value.length <= 1800 && /^data:image\/png;base64,[a-z0-9+/]+={0,2}$/iu.test(value)
     ? value : undefined
@@ -52,12 +56,20 @@ function readProjects(): ReadonlyMap<string, readonly BrowserRecent[]> {
   return projects
 }
 
-/** @param project - stable Workspace or ungrouped Session key. @returns the project's recent visits. */
+/**
+ * Read the current visit snapshot.
+ * @param project - stable Workspace or ungrouped Session key.
+ * @returns the project's recent visits.
+ */
 export function readBrowserRecents(project: string | undefined): readonly BrowserRecent[] {
   return project === undefined ? empty : readProjects().get(project) ?? empty
 }
 
-/** @param listener - notified after the per-project history snapshot changes. @returns unsubscribe. */
+/**
+ * Observe writes to project history.
+ * @param listener - notified after the per-project history snapshot changes.
+ * @returns a function that removes the listener.
+ */
 export function subscribeBrowserRecents(listener: () => void): () => void {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
@@ -89,14 +101,23 @@ export function recordBrowserRecent(project: string, target: BrowserTarget, icon
   storeRecents(project, [merged, ...entries.filter(item => item.url !== merged.url)].slice(0, MAX_ENTRIES))
 }
 
-/** @param project - stable scope. @param url - entry to remove from that scope. */
+/**
+ * Forget a saved visit.
+ * @param project - stable scope.
+ * @param url - stored address to remove from that scope.
+ */
 export function removeBrowserRecent(project: string, url: string): void {
   const entries = readBrowserRecents(project)
   const remaining = entries.filter(entry => entry.url !== url)
   if (remaining.length !== entries.length) storeRecents(project, remaining)
 }
 
-/** @param entries - one project's visits. @param url - current browser address. @returns its stored icon. */
+/**
+ * Look up a page icon without using query or fragment details.
+ * @param entries - one project's visits.
+ * @param url - current browser address.
+ * @returns the stored icon, when present.
+ */
 export function findBrowserRecentIcon(entries: readonly BrowserRecent[], url: string | undefined): string | undefined {
   if (url === undefined) return undefined
   const address = recent(url, '', undefined)
