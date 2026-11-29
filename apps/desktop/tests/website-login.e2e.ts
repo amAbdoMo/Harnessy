@@ -960,7 +960,7 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
     }
   })
 
-  it.skipIf(process.platform !== 'win32')('keeps Windows browser history and site icons separate by project after restart',
+  it.skipIf(process.platform !== 'win32')('retains custom search and project visits with profiles, times, and icons after restart',
     { timeout: 240_000, retry: 0 }, async () => {
       const root = mkdtempSync(join(tmpdir(), 'dsh-browser-start-'))
       const env = childEnvironment(root)
@@ -972,6 +972,9 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         { name: 'History Bravo', title: 'Private project page', page: '/bravo', icon: '/bravo.png',
           png: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGOQS7lEEmIY1TCq4dKw1QAADYhUENC+wkgAAAAASUVORK5CYII=' },
       ] as const
+      const profileName = 'History sign-in fixture'
+      const signedInTitle = 'Signed-in history fixture'
+      const resultsTitle = 'Custom search fixture results'
       const website = createServer((request, response) => {
         const icon = projects.find(project => project.icon === request.url)
         if (icon !== undefined) {
@@ -979,7 +982,22 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
           response.end(Buffer.from(icon.png, 'base64'))
           return
         }
-        const page = request.url?.split('?')[0] === '/bravo' ? projects[1] : projects[0]
+        const path = request.url?.split('?')[0]
+        if (path === '/find') {
+          response.setHeader('content-type', 'text/html; charset=utf-8')
+          response.end(`<!doctype html><title>${resultsTitle}</title><h1>${resultsTitle}</h1>`)
+          return
+        }
+        if (path === '/saved') {
+          const signingIn = request.url === '/saved?fixture_sign_in=once'
+          if (signingIn) response.setHeader('set-cookie', 'fixture_history=present; Path=/; HttpOnly; Max-Age=3600')
+          const title = signingIn || request.headers.cookie?.includes('fixture_history=present')
+            ? signedInTitle : 'Sign-in required'
+          response.setHeader('content-type', 'text/html; charset=utf-8')
+          response.end(`<!doctype html><title>${title}</title><h1>${title}</h1>`)
+          return
+        }
+        const page = path === '/bravo' ? projects[1] : projects[0]
         response.setHeader('content-type', 'text/html; charset=utf-8')
         response.end(`<!doctype html><title>${page.title}</title><link rel="icon" href="${page.icon}"><h1>${page.title}</h1>`)
       })
@@ -1021,6 +1039,18 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         return (await image.getAttribute('src')) ?? ''
       }
       const address = (page: Page) => page.locator('[data-rightbar-col] input[aria-label="Enter an HTTP(S) address"]:visible')
+      const recent = (page: Page) => page.getByRole('region', { name: 'Recently used', exact: true })
+      const visit = (page: Page, title: string) => recent(page).getByRole('button', { name: new RegExp(`^${title} `, 'u') })
+      const visitTime = async (entry: Locator): Promise<string> => {
+        const time = entry.locator('time')
+        await expect.poll(() => time.isVisible()).toBe(true)
+        expect(await time.innerText()).toMatch(/^Last visited /u)
+        const isoTime = (await time.getAttribute('datetime'))!
+        expect(Number.isFinite(Date.parse(isoTime))).toBe(true)
+        return isoTime
+      }
+      const searchQuery = 'viewport & css'
+      const queryPath = '/find?q=viewport%20%26%20css'
       try {
         const modelUrl = await listen(model.server)
         await new DesktopProjectManager(resolveDesktopPaths(env.DSH_HOME, env.DSH_DESKTOP_PROFILE_DIR), { dsh: project }).applyRelease()
@@ -1069,11 +1099,44 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         expect(bravoIcon).not.toBe(alphaIcon)
         expect(await suggestions.getByRole('option', { name: url, exact: true }).count()).toBe(0)
         await address(page).press('Escape')
+        const dialog = await openBrowserSettings(page)
+        const search = dialog.getByRole('combobox', { name: 'Search engine', exact: true })
+        const settingsUrl = dialog.getByRole('textbox', { name: 'Custom search URL', exact: true })
+        await search.click()
+        await page.getByRole('option', { name: 'Custom', exact: true }).click()
+        await settingsUrl.fill(`${origin}/find?q=`)
+        expect(await dialog.getByRole('button', { name: 'Save search URL', exact: true }).isEnabled()).toBe(false)
+        await settingsUrl.fill(`${origin}/find?q=%s`)
+        await dialog.getByRole('button', { name: 'Save search URL', exact: true }).click()
+        await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+        await address(page).fill(searchQuery)
+        await address(page).press('Enter')
+        await verifyPage(page, origin + queryPath, resultsTitle)
+
+        await page.getByRole('button', { name: 'Saved website profiles', exact: true }).click()
+        await page.getByRole('menuitem', { name: 'New saved profile…', exact: true }).click()
+        const profileForm = page.getByRole('dialog', { name: 'New saved profile', exact: true })
+        await profileForm.getByRole('textbox', { name: 'Name', exact: true }).fill(profileName)
+        await profileForm.getByRole('button', { name: 'Create', exact: true }).click()
+        await profileForm.waitFor({ state: 'hidden' })
+        await address(page).fill(`${origin}/saved?fixture_sign_in=once`)
+        await address(page).press('Enter')
+        await verifyPage(page, `${origin}/saved?fixture_sign_in=once`, signedInTitle)
+        await openBrowser(page)
+        const savedEntry = visit(page, signedInTitle)
+        const savedTime = await visitTime(savedEntry)
+        expect(await savedEntry.innerText()).toContain(profileName)
+        expect(await savedEntry.innerText()).not.toContain('fixture_sign_in')
+        const bravoTime = await visitTime(visit(page, projects[1].title))
         await stopDesktop(app!, env)
         app = undefined
 
         app = await launchBrowserAcceptanceDesktop(env)
         const reopened = await englishBrowserAcceptancePage(app)
+        const settings = await openBrowserSettings(reopened)
+        expect(await settings.getByRole('combobox', { name: 'Search engine', exact: true }).innerText()).toContain('Custom')
+        expect(await settings.getByRole('textbox', { name: 'Custom search URL', exact: true }).inputValue()).toBe(`${origin}/find?q=%s`)
+        await settings.getByRole('button', { name: 'Close', exact: true }).click()
         for (const [index, project] of projects.entries()) {
           const row = workspaceRow(reopened, project.name)
           if (await row.getAttribute('aria-expanded') !== 'true') await row.click()
@@ -1081,13 +1144,27 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
           await chat.click()
           await expect.poll(() => chat.getAttribute('aria-selected')).toBe('true')
           await openBrowser(reopened)
-          const recent = reopened.getByRole('region', { name: 'Recently used', exact: true })
           const destination = origin + project.page
-          const entry = recent.getByRole('button', { name: `${project.title} ${destination}`, exact: true })
+          const entry = visit(reopened, project.title)
           expect(await iconFor(entry)).toBe(index === 0 ? alphaIcon : bravoIcon)
-          expect(await recent.getByRole('button', { name: new RegExp(projects[1 - index]!.title, 'u') }).count()).toBe(0)
+          expect(await visit(reopened, projects[1 - index]!.title).count()).toBe(0)
+          if (index === 0) {
+            expect(await visit(reopened, signedInTitle).count()).toBe(0)
+            await visitTime(entry)
+          } else {
+            expect(await visitTime(entry)).toBe(bravoTime)
+            expect(await visitTime(visit(reopened, signedInTitle))).toBe(savedTime)
+            await visit(reopened, signedInTitle).click()
+            await verifyPage(reopened, `${origin}/saved`, signedInTitle)
+            await openBrowser(reopened)
+          }
           await entry.click()
           await verifyPage(reopened, destination, project.title)
+          if (index === 1) {
+            await address(reopened).fill(searchQuery)
+            await address(reopened).press('Enter')
+            await verifyPage(reopened, origin + queryPath, resultsTitle)
+          }
         }
         expect(model.errors).toEqual([])
       } catch (error) { failure = error; throw error }

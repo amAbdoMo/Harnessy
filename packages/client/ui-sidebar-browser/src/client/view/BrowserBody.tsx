@@ -182,14 +182,21 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
     ? `${state?.addressRevision ?? 0}:${target.url}` : undefined
   const findAvailable = visiblePageKey !== undefined && !frame.loading
   const listLocalServers = !privateBrowsing && profileId === undefined ? props.listLocalServers : undefined
-  const project = useBrowserHistoryProject(listLocalServers === undefined ? undefined : props.historyWorkspaces, props.sessionId)
+  const project = useBrowserHistoryProject(incognito ? undefined : props.historyWorkspaces, props.sessionId)
   const recents = useBrowserRecents(project)
-  const visited = listLocalServers !== undefined && findAvailable ? frame.target : undefined
+  const visited = humanPage && !frame.loading ? frame.target : undefined
   const favicon = frame.favicon?.url === visited?.url ? frame.favicon?.icon : undefined
+  const visitKey = visited === undefined ? undefined : `${state?.addressRevision ?? 0}:${visited.url}`
+  const lastVisit = useRef<{ key: string; at: number } | undefined>(undefined)
   useEffect(() => {
-    if (project !== undefined && visited !== undefined) recordBrowserRecent(project, visited, favicon)
-  }, [project, visited, favicon])
-  const currentIcon = favicon ?? findBrowserRecentIcon(recents, target?.url)
+    if (project === undefined || visited === undefined || visitKey === undefined) return
+    const visit = lastVisit.current?.key === visitKey ? lastVisit.current : { key: visitKey, at: Date.now() }
+    lastVisit.current = visit
+    recordBrowserRecent(project, visited, { lastVisitedAt: visit.at, icon: favicon, profileId })
+  }, [project, visited, visitKey, favicon, profileId])
+  const currentIcon = favicon ?? (profileId === undefined ? findBrowserRecentIcon(recents, target?.url) : undefined)
+  const addressRecents = listLocalServers === undefined
+    ? state?.recentNavigations ?? [] : recents.filter(visit => visit.profileId === undefined)
   const findUrl = findAvailable ? target?.url : undefined
   const openFind = useCallback(() => {
     if (findUrl === undefined) return
@@ -280,9 +287,12 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
   const submit = (event: FormEvent): void => {
     event.preventDefault()
     if (humanAccessBlocked) return
-    const destination = props.addFeedback !== undefined && (profileId === undefined || props.personalProfile === true)
-      ? browserAddressSubmission(draft, readBrowserDefaults().searchEngine) : draft
-    loadUrl(tab.id, destination)
+    if (props.addFeedback === undefined || (profileId !== undefined && props.personalProfile !== true)) {
+      loadUrl(tab.id, draft)
+      return
+    }
+    const { searchEngine, customSearchUrl } = readBrowserDefaults()
+    loadUrl(tab.id, browserAddressSubmission(draft, searchEngine, customSearchUrl))
   }
 
   return (
@@ -303,8 +313,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
           <div className={css.addressBox}>
             {currentIcon !== undefined && <BrowserSiteIcon icon={currentIcon} className={css.addressIcon} />}
             <BrowserAddressSuggestions value={draft}
-              recent={tab.visible && profileId === undefined && !incognito
-                ? listLocalServers === undefined ? state?.recentNavigations ?? [] : recents : []}
+              recent={tab.visible && !privateBrowsing && profileId === undefined ? addressRecents : []}
               useSiteIcons={listLocalServers !== undefined}
               label={t('address.placeholder')} suggestionsLabel={t('address.suggestions')}
               inputClassName={[css.address, unknown ? css.addressUnknown : '', currentIcon === undefined ? '' : css.addressWithIcon]
@@ -423,8 +432,11 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
           </section>}
           {tab.visible && listLocalServers !== undefined && target === undefined && !frame.loading && error === undefined
             && mountEpoch !== 0 && initialUrl.current === undefined
-            ? <BrowserNewTab listLocalServers={listLocalServers} project={project} recents={recents}
-              open={(url) => { loadUrl(tab.id, url) }} t={t} />
+            ? <BrowserNewTab listLocalServers={listLocalServers} project={project} recents={recents} profiles={profileState.profiles}
+              open={(url, savedProfile) => {
+                if (savedProfile === undefined) loadUrl(tab.id, url)
+                else tab.actions.openTab('browser', { params: { url, profileId: savedProfile }, revealIfOpened: false })
+              }} t={t} />
             : restoreTarget === undefined && (target === undefined || frame.loading) && error === undefined &&
             <div className={css.placeholder}>
               <div className={css.start}>{t(target === undefined ? 'start' : 'loading')}</div>

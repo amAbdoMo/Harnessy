@@ -4,7 +4,7 @@ import { Button, Input, Select, Switch } from '@deepseek-ai/dsh-client-ui-primit
 import type { InjectFace, PropsLocale, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import { BROWSER_APPEARANCES, BROWSER_DIMENSION_BOUNDS, BROWSER_VIEWPORT_PRESETS, browserDimension,
   readBrowserDefaults, saveBrowserDefaults, ZOOM_PRESETS, type BrowserDefaults } from '../browser/defaults.ts'
-import { BROWSER_SEARCH_ENGINES } from '../browser/search.ts'
+import { BROWSER_SEARCH_ENGINES, browserCustomSearchUrl, MAX_CUSTOM_SEARCH_URL_LENGTH } from '../browser/search.ts'
 import type { BrowserInjected } from '../browser/BrowserController.ts'
 import type { WorkspaceSource } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { BrowserProjectAccessBridge } from '../../types.ts'
@@ -29,16 +29,20 @@ export function BrowserDefaultsSection({ t, useWebsiteProfiles, reloadProfiles, 
   const [defaults, setDefaults] = useState(readBrowserDefaults)
   const [widthText, setWidthText] = useState(() => String(defaults.customDimensions.width))
   const [heightText, setHeightText] = useState(() => String(defaults.customDimensions.height))
+  const [customSearchText, setCustomSearchText] = useState(() => defaults.customSearchUrl ?? '')
+  const [editingFirstCustomSearch, setEditingFirstCustomSearch] = useState(false)
   const [failed, setFailed] = useState(false)
   const profileState = useWebsiteProfiles(current => current)
   const selectedProfile = profileState.profiles.find(profile => profile.id === defaults.profileId)
   const width = browserDimension(widthText)
   const height = browserDimension(heightText)
-  const save = (next: BrowserDefaults): void => {
+  const customSearchUrl = browserCustomSearchUrl(customSearchText)
+  const save = (next: BrowserDefaults): boolean => {
     try { saveBrowserDefaults(next) }
-    catch (_error: unknown) { setFailed(true); return }
+    catch (_error: unknown) { setFailed(true); return false }
     setDefaults(next)
     setFailed(false)
+    return true
   }
   return <section className={css.profileForm} aria-labelledby={`${id}-title`}>
     <h3 id={`${id}-title`} className={css.defaultsHeading}>{t('defaults.title')}</h3>
@@ -112,14 +116,35 @@ export function BrowserDefaultsSection({ t, useWebsiteProfiles, reloadProfiles, 
     </div>
     <div className={css.profileField}>
       <label className={css.profileFieldLabel} htmlFor={`${id}-search`}>{t('defaults.search')}</label>
-      <Select id={`${id}-search`} value={defaults.searchEngine}
+      <Select id={`${id}-search`} value={editingFirstCustomSearch ? 'custom' : defaults.searchEngine}
         options={BROWSER_SEARCH_ENGINES.map(value => ({ value, label: t(`defaults.search.${value}`) }))}
         onChange={(value) => {
           const searchEngine = BROWSER_SEARCH_ENGINES.find(engine => engine === value)
-          if (searchEngine !== undefined) save({ ...defaults, searchEngine })
+          if (searchEngine === undefined) return
+          if (searchEngine === 'custom' && defaults.customSearchUrl === undefined) {
+            setEditingFirstCustomSearch(true)
+          } else if (save({ ...defaults, searchEngine })) {
+            setEditingFirstCustomSearch(false)
+          }
         }} />
       <span className={css.profileFieldHint}>{t('defaults.searchHint')}</span>
     </div>
+    {(editingFirstCustomSearch || defaults.searchEngine === 'custom') && <div className={css.profileField}>
+      <label className={css.profileFieldLabel} htmlFor={`${id}-search-url`}>{t('defaults.customSearchUrl')}</label>
+      <Input id={`${id}-search-url`} value={customSearchText} inputMode="url" spellCheck={false}
+        maxLength={MAX_CUSTOM_SEARCH_URL_LENGTH} aria-describedby={`${id}-search-url-hint`}
+        aria-invalid={customSearchText.trim() !== '' && customSearchUrl === undefined}
+        onChange={(event) => { setCustomSearchText(event.currentTarget.value) }} />
+      <span id={`${id}-search-url-hint`} className={css.profileFieldHint}>{t('defaults.customSearchHint')}</span>
+      <div className={css.profileActions}>
+        <Button size="sm" disabled={customSearchUrl === undefined || customSearchUrl === defaults.customSearchUrl} onClick={() => {
+          if (customSearchUrl !== undefined && save({ ...defaults, searchEngine: 'custom', customSearchUrl })) {
+            setCustomSearchText(customSearchUrl)
+            setEditingFirstCustomSearch(false)
+          }
+        }}>{t('defaults.saveSearchUrl')}</Button>
+      </div>
+    </div>}
     {renderSlot('settings.browser.link-opening', {})}
     <div className={css.profileField}>
       <div className={css.defaultsToggle}>

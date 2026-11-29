@@ -62,8 +62,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
     private readonly workspace: (signal: AbortSignal) => Promise<string>,
     private readonly presentation: ElectronWebviewPresentation,
     private readonly requests?: WebsiteRequestPage, private readonly defaults?: BrowserDefaults) {
-    // A saved-profile page has no restorable address: a signed-in address can
-    // carry a one-time token, so its navigation is never written.
+    // Saved-profile navigation does not set a restorable tab checkpoint.
     this.privateBrowsing = options.incognito === true || options.personalProfile === true
     this.checkpoint = options.profileId === undefined && !this.privateBrowsing ? currentBrowserTarget(options.initial) : undefined
     const ordinaryTools = options.profileId === undefined && !this.privateBrowsing
@@ -594,9 +593,6 @@ export class ElectronWebViewImpl implements BrowserFrame {
   }
 
   private persist(target: BrowserTarget): void {
-    // Observed and signed-in addresses, with their queries and titles, stay out
-    // of storage for a saved-profile page; only the ephemeral workspace page
-    // reports where it went.
     if (this.options.profileId !== undefined || this.privateBrowsing) return
     if (target.url === this.checkpoint?.url && target.title === this.checkpoint.title) return
     this.checkpoint = target

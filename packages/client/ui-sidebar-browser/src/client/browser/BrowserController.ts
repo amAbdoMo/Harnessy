@@ -61,9 +61,8 @@ export class BrowserController implements HostObservable<BrowserControllerState>
   /** @param options - identity, persistence, page factory and source-tab navigation. */
   constructor(private readonly options: BrowserControllerOptions) {
     this.actions = options.actions
-    // A saved-profile page carries no restorable address: every observed URL and
-    // title stays out of storage, because a signed-in page's address can hold a
-    // one-time token. Its first page comes from the tab's own open parameters.
+    // A saved-profile page keeps observed URLs and titles out of its tab
+    // checkpoint. Its first page comes from the tab's own open parameters.
     const remember = options.profileId === undefined && options.incognito !== true
     this.checkpoint = remember ? options.initial : undefined
     const checkpoint = this.checkpoint

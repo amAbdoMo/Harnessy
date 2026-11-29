@@ -1,12 +1,18 @@
 /** Bounded, project-owned Windows Browser visits. */
 import { parseBrowserAddress, type BrowserTarget } from './url.ts'
+import type { DesktopWebsiteProfileId } from '../../types.ts'
+import { storedBrowserProfileId } from './defaults.ts'
 
 const STORAGE_KEY = 'dsh.browser.recents.v2'
 const MAX_ENTRIES = 50
 const MAX_PROJECTS = 20
 
-/** A committed ordinary page, with its local raster icon when available. */
-export type BrowserRecent = BrowserTarget & { readonly icon?: string | undefined }
+/** A committed page, with its visit time, saved profile, and raster icon when available. */
+export type BrowserRecent = BrowserTarget & {
+  readonly icon?: string | undefined
+  readonly profileId?: DesktopWebsiteProfileId | undefined
+  readonly lastVisitedAt?: number | undefined
+}
 
 const empty: readonly BrowserRecent[] = []
 const listeners = new Set<() => void>()
@@ -22,16 +28,18 @@ export function browserSiteIcon(value: unknown): string | undefined {
     ? value : undefined
 }
 
-function recent(url: string, title: string, value: unknown): BrowserRecent | undefined {
+function recent(url: string, title: string, details: Omit<BrowserRecent, keyof BrowserTarget>): BrowserRecent | undefined {
   if (!/^https?:\/\//iu.test(url) || url.length > 2048) return undefined
   const address = parseBrowserAddress(url)
   if (!address.ok) return undefined
   const parsed = new URL(address.target.url)
   parsed.search = ''
   parsed.hash = ''
-  const icon = browserSiteIcon(value)
-  return { ...address.target, url: parsed.href, title: title.trim().slice(0, 160) || parsed.host,
-    ...(icon === undefined ? {} : { icon }) }
+  return { ...address.target, url: parsed.href, title: title.trim().slice(0, 160) || parsed.host, ...details }
+}
+
+function visitKey({ url, profileId }: BrowserRecent): string {
+  return `${profileId ?? ''} ${url}`
 }
 
 function readProjects(): ReadonlyMap<string, readonly BrowserRecent[]> {
@@ -45,8 +53,15 @@ function readProjects(): ReadonlyMap<string, readonly BrowserRecent[]> {
         const entries = new Map<string, BrowserRecent>()
         for (const value of project[1].slice(0, MAX_ENTRIES)) {
           if (typeof value !== 'object' || value === null || typeof value.url !== 'string' || typeof value.title !== 'string') continue
-          const entry = recent(value.url, value.title, value.icon)
-          if (entry !== undefined && !entries.has(entry.url)) entries.set(entry.url, entry)
+          const profileId = storedBrowserProfileId(value.profileId)
+          if (value.profileId !== undefined && profileId === undefined) continue
+          const time = value.lastVisitedAt
+          const lastVisitedAt = typeof time === 'number' && Number.isSafeInteger(time) && time >= 0 && time <= 8.64e15
+            ? time : undefined
+          const entry = recent(value.url, value.title, { icon: browserSiteIcon(value.icon), profileId, lastVisitedAt })
+          if (entry === undefined) continue
+          const key = visitKey(entry)
+          if (!entries.has(key)) entries.set(key, entry)
         }
         loaded.set(project[0], [...entries.values()])
       }
@@ -85,30 +100,37 @@ function storeRecents(project: string, entries: readonly BrowserRecent[]): void 
 }
 
 /**
- * Record a committed ordinary visit without credentials, queries or fragments.
+ * Record a committed visit without credentials, queries or fragments.
  * @param project - stable scope for this tab.
  * @param target - observed page address and title.
- * @param icon - native PNG for the same page, when available.
+ * @param details - visit time and optional saved profile and native icon.
  */
-export function recordBrowserRecent(project: string, target: BrowserTarget, icon?: string): void {
-  const entry = recent(target.url, target.title, icon)
+export function recordBrowserRecent(project: string, target: BrowserTarget,
+  details: Pick<BrowserRecent, 'icon' | 'profileId'> & { readonly lastVisitedAt: number }): void {
+  const entry = recent(target.url, target.title, { ...details, icon: browserSiteIcon(details.icon) })
   if (entry === undefined) return
   const entries = readBrowserRecents(project)
-  const previous = entries.find(item => item.url === entry.url)
+  const key = visitKey(entry)
+  const previous = entries.find(item => visitKey(item) === key)
+  if (previous?.lastVisitedAt !== undefined && previous.lastVisitedAt > details.lastVisitedAt) return
   const merged = entry.icon === undefined && previous?.icon !== undefined ? { ...entry, icon: previous.icon } : entry
-  const first = entries[0]
-  if (first?.url === merged.url && first.title === merged.title && first.icon === merged.icon) return
-  storeRecents(project, [merged, ...entries.filter(item => item.url !== merged.url)].slice(0, MAX_ENTRIES))
+  if (previous !== undefined && previous.lastVisitedAt === details.lastVisitedAt) {
+    if (previous.title !== merged.title || previous.icon !== merged.icon) {
+      storeRecents(project, entries.map(item => item === previous ? merged : item))
+    }
+    return
+  }
+  storeRecents(project, [merged, ...entries.filter(item => item !== previous)].slice(0, MAX_ENTRIES))
 }
 
 /**
  * Forget a saved visit.
  * @param project - stable scope.
- * @param url - stored address to remove from that scope.
+ * @param visit - stored address and profile to remove from that scope.
  */
-export function removeBrowserRecent(project: string, url: string): void {
+export function removeBrowserRecent(project: string, visit: Pick<BrowserRecent, 'url' | 'profileId'>): void {
   const entries = readBrowserRecents(project)
-  const remaining = entries.filter(entry => entry.url !== url)
+  const remaining = entries.filter(entry => entry.url !== visit.url || entry.profileId !== visit.profileId)
   if (remaining.length !== entries.length) storeRecents(project, remaining)
 }
 
@@ -120,6 +142,6 @@ export function removeBrowserRecent(project: string, url: string): void {
  */
 export function findBrowserRecentIcon(entries: readonly BrowserRecent[], url: string | undefined): string | undefined {
   if (url === undefined) return undefined
-  const address = recent(url, '', undefined)
-  return entries.find(entry => entry.url === address?.url)?.icon
+  const address = recent(url, '', {})
+  return entries.find(entry => entry.profileId === undefined && entry.url === address?.url)?.icon
 }

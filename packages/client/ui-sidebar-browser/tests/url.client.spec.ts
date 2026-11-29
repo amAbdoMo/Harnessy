@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseBrowserAddress } from '../src/client/browser/url.ts'
-import { browserAddressSubmission } from '../src/client/browser/search.ts'
+import { browserAddressSubmission, browserCustomSearchUrl } from '../src/client/browser/search.ts'
 
 const APP = 'https://dsh.example'
 
@@ -53,6 +53,23 @@ describe('Browser address policy', () => {
 })
 
 describe('Desktop address-bar search', () => {
+  it('uses a custom URL with the query encoded as data', () => {
+    const template = browserCustomSearchUrl(' http://localhost:8080/find/%s?q=%s ')
+    expect(template).toBe('http://localhost:8080/find/%s?q=%s')
+    const url = new URL(browserAddressSubmission('viewport & css#?', 'custom', template))
+    expect(url.origin).toBe('http://localhost:8080')
+    expect(url.pathname).toBe('/find/viewport%20%26%20css%23%3F')
+    expect(url.searchParams.get('q')).toBe('viewport & css#?')
+    expect(browserAddressSubmission('example.com', 'custom', template)).toBe('example.com')
+  })
+
+  it('rejects unsafe or incomplete search URLs', () => {
+    for (const invalid of ['file:///search/%s', 'https://%s.example/query', 'https://search.example/#%s',
+      'https://user:secret@search.example/?q=%s', 'https://search.example/?q=', 'https://search.example\\find?q=%s']) {
+      expect(browserCustomSearchUrl(invalid)).toBeUndefined()
+    }
+  })
+
   it('encodes the entire query for the selected provider', () => {
     const query = ' window sizing & CSS? '
     const bing = new URL(browserAddressSubmission(query, 'bing'))

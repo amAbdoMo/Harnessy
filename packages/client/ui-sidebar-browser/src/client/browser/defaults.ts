@@ -1,6 +1,6 @@
 /** Installation-local preferences for ordinary Desktop Browser tabs. */
 import type { DesktopBrowserDefaults, DesktopWebsiteProfileId } from '../../types.ts'
-import { BROWSER_SEARCH_ENGINES, type BrowserSearchEngine } from './search.ts'
+import { BROWSER_SEARCH_ENGINES, browserCustomSearchUrl, type BrowserSearchEngine } from './search.ts'
 
 /** Page zoom choices shared by Settings and Page actions. */
 export const ZOOM_PRESETS = [50, 75, 90, 100, 110, 125, 150, 200, 300] as const
@@ -45,6 +45,7 @@ export interface BrowserDefaults extends DesktopBrowserDefaults {
   readonly viewport: BrowserViewportPreset
   readonly customDimensions: BrowserDimensions
   readonly searchEngine: BrowserSearchEngine
+  readonly customSearchUrl: string | undefined
   readonly profileId: DesktopWebsiteProfileId | undefined
   readonly autoShowFloatingPreview: boolean
 }
@@ -52,10 +53,19 @@ export interface BrowserDefaults extends DesktopBrowserDefaults {
 const STORAGE_KEY = 'dsh.browser.defaults'
 const INITIAL_DEFAULTS: BrowserDefaults = {
   zoomFactor: 1, viewport: 'fill', appearance: 'system', profileId: undefined,
-  customDimensions: { width: 1280, height: 720 }, searchEngine: 'duckduckgo',
+  customDimensions: { width: 1280, height: 720 }, searchEngine: 'duckduckgo', customSearchUrl: undefined,
   autoShowFloatingPreview: true,
 }
 const PROFILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+/**
+ * Validate a saved website profile reference from local storage.
+ * @param value - stored identifier.
+ * @returns the profile identifier when valid.
+ */
+export function storedBrowserProfileId(value: unknown): DesktopWebsiteProfileId | undefined {
+  return typeof value === 'string' && PROFILE_ID.test(value) ? value as DesktopWebsiteProfileId : undefined
+}
 
 /**
  * Validate a custom viewport dimension.
@@ -106,16 +116,18 @@ export function readBrowserDefaults(): BrowserDefaults {
     const appearance = 'appearance' in stored ? BROWSER_APPEARANCES.find(value => value === stored.appearance) : undefined
     const viewport = 'viewport' in stored ? Object.keys(BROWSER_VIEWPORTS).find(value => value === stored.viewport) : undefined
     const searchEngine = 'searchEngine' in stored ? BROWSER_SEARCH_ENGINES.find(value => value === stored.searchEngine) : undefined
+    const customSearchUrl = 'customSearchUrl' in stored ? browserCustomSearchUrl(stored.customSearchUrl) : undefined
     const dimensions = 'customDimensions' in stored ? stored.customDimensions : undefined
     const width = typeof dimensions === 'object' && dimensions !== null && 'width' in dimensions ? browserDimension(dimensions.width) : undefined
     const height = typeof dimensions === 'object' && dimensions !== null && 'height' in dimensions ? browserDimension(dimensions.height) : undefined
-    const profileId = 'profileId' in stored && typeof stored.profileId === 'string' && PROFILE_ID.test(stored.profileId)
-      ? stored.profileId as DesktopWebsiteProfileId : undefined
+    const profileId = 'profileId' in stored ? storedBrowserProfileId(stored.profileId) : undefined
     return {
       zoomFactor: zoom === undefined ? INITIAL_DEFAULTS.zoomFactor : zoom / 100,
       appearance: appearance ?? INITIAL_DEFAULTS.appearance,
       viewport: (viewport as BrowserDefaults['viewport'] | undefined) ?? INITIAL_DEFAULTS.viewport,
-      searchEngine: searchEngine ?? INITIAL_DEFAULTS.searchEngine,
+      searchEngine: searchEngine === 'custom' && customSearchUrl === undefined
+        ? INITIAL_DEFAULTS.searchEngine : searchEngine ?? INITIAL_DEFAULTS.searchEngine,
+      customSearchUrl,
       customDimensions: width === undefined || height === undefined ? INITIAL_DEFAULTS.customDimensions : { width, height },
       profileId,
       autoShowFloatingPreview: 'autoShowFloatingPreview' in stored && typeof stored.autoShowFloatingPreview === 'boolean'
