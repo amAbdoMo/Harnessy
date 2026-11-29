@@ -476,6 +476,8 @@ export interface BrowserInjected extends BrowserTabControllers {
    * @param file - annotated PNG. @param text - page and selection context. @returns whether accepted.
    */
   readonly addFeedback?: ((file: File, text: string) => boolean) | undefined
+  /** Open the optional voice bundle while the annotation microphone is unavailable. */
+  readonly openVoiceSetup?: (() => void) | undefined
   /** Saved-profile operations; undefined in a carrier without the desktop bridge. */
   readonly profiles: WebsiteProfileCommands | undefined
   hooks: { readonly websiteProfiles: HostObservable<WebsiteProfilesState> }

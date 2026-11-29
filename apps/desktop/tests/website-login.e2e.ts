@@ -547,9 +547,9 @@ async function applicationPage(app: ElectronApplication): Promise<Page> {
   return page
 }
 
-function launchBrowserAcceptanceDesktop(env: Record<string, string>): Promise<ElectronApplication> {
+function launchBrowserAcceptanceDesktop(env: Record<string, string>, switches: readonly string[] = []): Promise<ElectronApplication> {
   return _electron.launch({ executablePath: electronExecutable,
-    args: [desktop, '--lang=en-US', '--enable-logging=stderr'], env, cwd: desktop, timeout: 120_000 })
+    args: [desktop, '--lang=en-US', '--enable-logging=stderr', ...switches], env, cwd: desktop, timeout: 120_000 })
 }
 
 async function englishBrowserAcceptancePage(app: ElectronApplication): Promise<Page> {
@@ -848,6 +848,134 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         else cleanupErrors.push(new Error(`Native download and popup test retained diagnostics: ${root}`))
         if (cleanupErrors.length > 0) {
           throw new AggregateError([...(failure === undefined ? [] : [failure]), ...cleanupErrors], 'Native download and popup test failed')
+        }
+      }
+    })
+
+  it.skipIf(process.platform !== 'win32')('stages dictated browser feedback and React source context in the Windows chat draft',
+    { timeout: 180_000, retry: 0 }, async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-browser-annotation-'))
+      const env = childEnvironment(root)
+      env.DEEPSEEK_API_KEY = 'fixture-key-not-an-external-credential'
+      const model = websiteModelFixture()
+      const reactRoot = join(repository, 'packages/client/ui-sidebar-browser/node_modules')
+      const scripts = new Map([
+        ['/react.js', join(reactRoot, 'react/umd/react.development.js')],
+        ['/react-dom.js', join(reactRoot, 'react-dom/umd/react-dom.development.js')],
+      ])
+      const website = createServer((request, response) => {
+        const script = scripts.get(request.url ?? '')
+        if (script !== undefined) {
+          void readFile(script).then(bytes => response.writeHead(200, { 'content-type': 'text/javascript' }).end(bytes),
+            () => response.writeHead(500).end())
+          return
+        }
+        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><title>Annotation fixture</title>
+          <div id="app"></div><script src="/react.js"></script><script src="/react-dom.js"></script><script>
+          function FixtureHeading() {
+            return React.createElement('h1', { id: 'fixture-heading',
+              style: { position: 'absolute', left: 24, top: 76, fontSize: 20 },
+              __source: { fileName: '/src/FixtureHeading.tsx', lineNumber: 14, columnNumber: 5 }
+            }, 'Feedback target');
+          }
+          ReactDOM.createRoot(document.getElementById('app')).render(React.createElement(FixtureHeading));
+          </script>`)
+      })
+      let app: ElectronApplication | undefined
+      let failure: unknown
+      try {
+        const origin = await listen(website)
+        const modelUrl = await listen(model.server)
+        await new DesktopProjectManager(resolveDesktopPaths(env.DSH_HOME, env.DSH_DESKTOP_PROFILE_DIR), { dsh: project }).applyRelease()
+        const profile = env.DSH_DESKTOP_PROFILE_DIR!
+        writeFileSync(join(profile, 'annotation-speech-fixture.mjs'), `export const inject = ['speechToText']
+          export function apply(ctx) {
+            ctx.effect(() => ctx.speechToText.register({
+              info: { id: 'annotation-fixture', name: 'Annotation test speech', location: 'host-local', languages: ['auto'] },
+              async transcribe(input, signal) {
+                signal.throwIfAborted();
+                if (Buffer.from(input.audio).subarray(0, 4).toString() !== 'RIFF' || input.audio.length <= 44) {
+                  throw new Error('Expected a microphone recording');
+                }
+                return { text: 'make this heading clearer', audioSeconds: 0.3, inferenceSeconds: 0.01 };
+              }
+            }));
+          }`)
+        writeFileSync(join(profile, 'cordis.patch.yml'),
+          '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n'
+          + `- id: llm-deepseek\n  disabled: false\n  config:\n    baseURL: ${modelUrl}\n    thinking: disabled\n`
+          + '- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n    reasoningEffort: off\n'
+          + `- insert:
+    - id: speech-to-text
+      name: '@deepseek-ai/dsh-experimental-speech-to-text'
+      config:
+        defaultProvider: annotation-fixture
+    - id: annotation-speech-fixture
+      name: ./annotation-speech-fixture.mjs
+    - id: api-speech-to-text
+      name: '@deepseek-ai/dsh-experimental-api-speech-to-text'
+    - id: ui-voice-input
+      name: '@deepseek-ai/dsh-experimental-client-ui-voice-input'
+`)
+        const desktopApp = await launchBrowserAcceptanceDesktop(env, ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
+        app = desktopApp
+        const page = await englishBrowserAcceptancePage(desktopApp)
+        const composer = page.locator('[data-composer-input][contenteditable="true"]').last()
+        await composer.fill('Make a chat for the annotation test. Reply without tools.', { timeout: 60_000 })
+        await composer.press('Enter')
+        await page.locator('[data-chat-turn]').getByText('Website acceptance', { exact: true }).last().waitFor({ timeout: 60_000 })
+        await page.locator('[data-sidebar-right-expand]').click()
+        await page.locator('[data-sidebar-right-guide-entry="browser"]').click()
+        const browser = page.locator('[data-rightbar-col]')
+        const address = browser.locator('form input')
+        await address.fill(`${origin}/`)
+        await address.press('Enter')
+        const guest = await activeBrowserGuest(page)
+        const targetPoint = () => desktopApp.evaluate(({ webContents }, id) => webContents.fromId(id)!.executeJavaScript(`(() => {
+          const rect = document.getElementById('fixture-heading')?.getBoundingClientRect();
+          return rect ? { x: (rect.left + rect.width / 2) / innerWidth, y: (rect.top + rect.height / 2) / innerHeight } : null;
+        })()`), guest)
+        await expect.poll(targetPoint).not.toBeNull()
+        const point = await targetPoint()
+        await browser.getByRole('button', { name: 'Annotate page', exact: true }).click()
+        const annotation = browser.getByRole('region', { name: 'Annotate page', exact: true })
+        const canvas = annotation.getByLabel('Page annotation canvas', { exact: true })
+        await canvas.waitFor()
+        const bounds = (await canvas.boundingBox())!
+        await page.mouse.click(bounds.x + bounds.width * point.x, bounds.y + bounds.height * point.y)
+        await canvas.locator('rect').waitFor()
+
+        const comment = annotation.getByRole('textbox', { name: 'Describe what to change…', exact: true })
+        await comment.fill('Please ')
+        await annotation.getByRole('button', { name: 'Start recording', exact: true }).click()
+        const stop = annotation.getByRole('button', { name: 'Stop and transcribe', exact: true })
+        await stop.waitFor()
+        // The fake microphone needs a short audio sample before stopping.
+        await page.waitForTimeout(400)
+        await stop.click()
+        await expect.poll(() => comment.inputValue()).toBe('Please make this heading clearer')
+        expect(await composer.innerText()).not.toContain('make this heading clearer')
+
+        await annotation.getByRole('button', { name: 'Add to chat', exact: true }).click()
+        await annotation.waitFor({ state: 'hidden' })
+        const draft = await composer.innerText()
+        expect(draft).toContain('Please make this heading clearer')
+        expect(draft).toContain('Component FixtureHeading')
+        expect(draft).toContain('Source /src/FixtureHeading.tsx:14:5')
+        expect((await page.locator('[data-chat-turn]').allTextContents()).join('\n')).not.toContain('make this heading clearer')
+        expect(model.errors).toEqual([])
+      } catch (error) { failure = error; throw error }
+      finally {
+        model.dispose()
+        const cleanupErrors: unknown[] = []
+        if (app !== undefined) { try { await stopDesktop(app, env) } catch (error) { cleanupErrors.push(error) } }
+        for (const server of [website, model.server]) {
+          if (server.listening) { try { await closeServer(server) } catch (error) { cleanupErrors.push(error) } }
+        }
+        if (failure === undefined && cleanupErrors.length === 0) await removeOwned(root)
+        else cleanupErrors.push(new Error(`Native browser annotation acceptance retained diagnostics: ${root}`))
+        if (cleanupErrors.length > 0) {
+          throw new AggregateError([...(failure === undefined ? [] : [failure]), ...cleanupErrors], 'Native browser annotation acceptance failed')
         }
       }
     })

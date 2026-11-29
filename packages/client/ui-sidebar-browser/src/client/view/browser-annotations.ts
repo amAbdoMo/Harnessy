@@ -1,4 +1,5 @@
 /** Screenshot-space annotation geometry and raster output. */
+import type { BrowserPickedElement } from '../../types.ts'
 /** One screenshot-space pixel coordinate. */
 export interface AnnotationPoint { readonly x: number; readonly y: number }
 /** Screenshot-space bounds independent of drag direction. */
@@ -7,7 +8,7 @@ export interface AnnotationRect { readonly x: number; readonly y: number; readon
 export type BrowserAnnotation =
   | { readonly kind: 'region'; readonly rect: AnnotationRect }
   | { readonly kind: 'stroke'; readonly points: readonly AnnotationPoint[] }
-  | { readonly kind: 'element'; readonly rect: AnnotationRect; readonly selector: string; readonly tagName: string; readonly text: string }
+  | ({ readonly kind: 'element' } & BrowserPickedElement)
 
 /** Normalize a dragged rectangle in screenshot coordinates.
  * @param start - first corner.

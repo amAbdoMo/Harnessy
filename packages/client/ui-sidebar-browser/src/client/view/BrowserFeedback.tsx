@@ -1,7 +1,8 @@
 /** Human-authored browser feedback captured into the current chat draft. */
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
-import { Button, IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconCloseOutlineRegular, IconMicrophoneOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { InputActions } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { BrowserAnnotationCapture, BrowserPickedElement } from '../../types.ts'
 import { annotatedBrowserFile, annotationHit, annotationRect, type AnnotationPoint, type BrowserAnnotation } from './browser-annotations.ts'
 import css from './Browser.module.css'
@@ -10,12 +11,28 @@ import { BrowserAnnotationIcon } from './BrowserAnnotationIcon.tsx'
 type AnnotationTool = 'select' | 'region' | 'draw' | 'erase'
 const TOOLS = ['select', 'region', 'draw', 'erase'] as const
 
+/** Dictation actions scoped to the annotation comment editor. */
+export interface BrowserAnnotationVoiceOwner {
+  readonly inputActions: Pick<InputActions, 'captureInsertion' | 'insertText'>
+  readonly locked: boolean
+  readonly onActiveChange: (active: boolean) => void
+}
+
+declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface SlotMap {
+    /** Optional speech control beside the annotation comment. */
+    'sidebar.right.pane.tab.browser.annotation.voice': { kind: 'single'; scope: 'session'; owner: BrowserAnnotationVoiceOwner }
+  }
+}
+
 /** Browser feedback has no agent action: it stages a screenshot and context for human review. */
-export function BrowserFeedback({ capture, pick, addFeedback, onClose, t }: {
+export function BrowserFeedback({ capture, pick, addFeedback, onClose, renderVoice, openVoiceSetup, t }: {
   readonly capture: () => Promise<BrowserAnnotationCapture>
   readonly pick: (point: AnnotationPoint) => Promise<BrowserPickedElement | null>
   readonly addFeedback: (file: File, text: string) => boolean
   readonly onClose: () => void
+  readonly renderVoice?: ((owner: BrowserAnnotationVoiceOwner, fallback: ReactNode) => ReactNode) | undefined
+  readonly openVoiceSetup?: (() => void) | undefined
   readonly t: TranslateNS<'sidebarBrowser'>
 }): ReactNode {
   const [shot, setShot] = useState<BrowserAnnotationCapture>()
@@ -23,12 +40,31 @@ export function BrowserFeedback({ capture, pick, addFeedback, onClose, t }: {
   const [annotations, setAnnotations] = useState<readonly BrowserAnnotation[]>([])
   const [pending, setPending] = useState<BrowserAnnotation>()
   const [comment, setComment] = useState('')
+  const [dictating, setDictating] = useState(false)
   const [busy, setBusy] = useState(true)
   const [failed, setFailed] = useState(false)
   const gesture = useRef<AnnotationPoint>()
   const generation = useRef(0)
   const initialCapture = useRef(capture)
   const editor = useRef<HTMLElement>(null)
+  const commentInput = useRef<HTMLTextAreaElement>(null)
+  const commentRevision = useRef(0)
+  const editComment = (text: string): void => {
+    commentRevision.current++
+    setComment(text)
+  }
+  const inputActions: BrowserAnnotationVoiceOwner['inputActions'] = {
+    captureInsertion: () => {
+      const input = commentInput.current
+      return { start: input?.selectionStart ?? comment.length, end: input?.selectionEnd ?? comment.length,
+        draftRev: commentRevision.current }
+    },
+    insertText: (text, span) => {
+      if (span.draftRev !== commentRevision.current) return false
+      editComment(comment.slice(0, span.start) + text + comment.slice(span.end))
+      return true
+    },
+  }
   useEffect(() => {
     const epoch = ++generation.current
     void initialCapture.current().then((value) => { if (epoch === generation.current) setShot(value) })
@@ -81,12 +117,19 @@ export function BrowserFeedback({ capture, pick, addFeedback, onClose, t }: {
     setPending(undefined)
   }
   const submit = (): void => {
-    if (shot === undefined || busy) return
+    if (shot === undefined || busy || dictating) return
     setBusy(true)
     setFailed(false)
     const epoch = generation.current
-    const context = [shot.title, shot.url, comment, ...annotations.flatMap(shape => shape.kind === 'element'
-      ? [`${shape.tagName} ${shape.selector}\n${shape.text}`] : shape.kind === 'region' ? [`Region: ${JSON.stringify(shape.rect)}`] : [])]
+    const context = [shot.title, shot.url, comment, ...annotations.flatMap((shape) => {
+      if (shape.kind !== 'element') return shape.kind === 'region' ? [`Region: ${JSON.stringify(shape.rect)}`] : []
+      const { name, source } = shape.component ?? {}
+      const location = source === undefined ? undefined
+        : `${source.file}:${source.line}${source.column === undefined ? '' : `:${source.column}`}`
+      return [[`${shape.tagName} ${shape.selector}`, shape.text,
+        name === undefined ? undefined : t('annotation.component', { name }),
+        location === undefined ? undefined : t('annotation.source', { location })].filter(Boolean).join('\n')]
+    })]
       .filter(Boolean).join('\n\n')
     void annotatedBrowserFile(shot.png, annotations).then((file) => {
       if (epoch !== generation.current) return
@@ -98,6 +141,9 @@ export function BrowserFeedback({ capture, pick, addFeedback, onClose, t }: {
     })
       .finally(() => { if (epoch === generation.current) setBusy(false) })
   }
+  const voiceSetup = openVoiceSetup === undefined ? null : <Tooltip label={t('annotation.voiceSetup')} side="top" portal>
+    <Button size="sm" aria-label={t('annotation.voiceSetup')} onClick={openVoiceSetup}><IconMicrophoneOutlineRegular /></Button>
+  </Tooltip>
   return <section ref={editor} className={css.annotationOverlay} aria-label={t('annotation.title')} tabIndex={-1}
     onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() } }}>
     {shot !== undefined && <div className={css.annotationCanvas}>
@@ -126,11 +172,15 @@ export function BrowserFeedback({ capture, pick, addFeedback, onClose, t }: {
       {busy && shot === undefined && <p role="status">{t('loading')}</p>}
       {failed && <p role="alert" className={css.feedbackFailure}>{t('annotation.failed')}</p>}
     </div>
-    {shot !== undefined && <div className={css.annotationComposer}>
-      <textarea className={css.annotationComment} aria-label={t('annotation.comment')} placeholder={t('annotation.comment')}
-        disabled={busy}
-        value={comment} onChange={(event) => { setComment(event.currentTarget.value) }} />
-      <Button variant="primary" size="sm" disabled={busy || pending !== undefined} onClick={submit}>{t('annotation.add')}</Button>
+    {shot !== undefined && <div className={css.annotationComposer} data-dictating={dictating || undefined}>
+      <textarea ref={commentInput} className={css.annotationComment} aria-label={t('annotation.comment')} placeholder={t('annotation.comment')}
+        disabled={busy} value={comment} onChange={(event) => { editComment(event.currentTarget.value) }} />
+      <div className={css.annotationComposerActions}>
+        {renderVoice?.({ inputActions, locked: busy, onActiveChange: setDictating }, voiceSetup) ?? voiceSetup}
+        <Button variant="primary" size="sm" disabled={busy || dictating || pending !== undefined} onClick={submit}>
+          {t('annotation.add')}
+        </Button>
+      </div>
     </div>}
   </section>
 }

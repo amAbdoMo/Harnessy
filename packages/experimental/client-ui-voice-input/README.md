@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This optional browser plugin adds an outline microphone icon between the model selector and Send. When recognition is ready, clicking it opens a recording toolbar with measured audio levels, Cancel and Stop. The waveform stays shorter than the recording buttons. Stopping transcribes into the draft. Recognition preferences and model preparation live in plugin settings; language choices come from the selected provider.
+This optional browser plugin adds a microphone to the chat composer and Desktop browser annotation comments. When recognition is ready, clicking it opens a recording toolbar with measured audio levels, Cancel and Stop. Stopping transcribes into the editor where recording started. Recognition preferences and model preparation live in plugin settings. Language choices come from the selected provider.
 
 ## Table of Contents
 

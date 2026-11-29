@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /** Browser feedback and tab-control behavior at the human interaction seam. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import { BrowserFeedback } from '../src/client/view/BrowserFeedback.tsx'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { BrowserFeedback, type BrowserAnnotationVoiceOwner } from '../src/client/view/BrowserFeedback.tsx'
 import { BrowserControl } from '../src/client/view/BrowserControl.tsx'
 import { en } from '../src/client/locales.ts'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
@@ -14,14 +14,17 @@ import * as annotations from '../src/client/view/browser-annotations.ts'
 const shot: BrowserAnnotationCapture = { png: 'cG5n', width: 800, height: 600, viewportWidth: 400, viewportHeight: 300,
   title: 'Preview page', url: 'https://example.test/page' }
 const messages: Readonly<Record<string, string>> = { ...commonEn, ...en }
-const t: TranslateNS<'sidebarBrowser'> = key => messages[key] ?? key
+const t: TranslateNS<'sidebarBrowser'> = (key, values) => (messages[key] ?? key)
+  .replace(/\{(\w+)\}/gu, (token, name: string) => String(values?.[name] ?? token))
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
-function fixture(capture = vi.fn(async () => shot)) {
-  const pick = vi.fn(async () => ({ selector: '#hero', tagName: 'SECTION', text: 'Hero content', rect: { x: 10, y: 20, width: 60, height: 80 } }))
+function fixture(capture = vi.fn(async () => shot), renderVoice?: (owner: BrowserAnnotationVoiceOwner) => null) {
+  const pick = vi.fn(async () => ({ selector: '#hero', tagName: 'SECTION', text: 'Hero content', rect: { x: 10, y: 20, width: 60, height: 80 },
+    component: { name: 'Hero', source: { file: '/src/Hero.tsx', line: 14, column: 3 } } }))
   const addFeedback = vi.fn<(file: File, text: string) => boolean>(() => true)
   const onClose = vi.fn()
-  const view = render(<BrowserFeedback capture={capture} pick={pick} addFeedback={addFeedback} onClose={onClose} t={t} />)
+  const view = render(<BrowserFeedback capture={capture} pick={pick} addFeedback={addFeedback} onClose={onClose}
+    renderVoice={renderVoice} t={t} />)
   return { ...view, capture, pick, addFeedback, onClose }
 }
 
@@ -43,8 +46,25 @@ describe('Browser feedback', () => {
     expect(view.addFeedback.mock.calls[0]).toEqual([file, expect.stringContaining('https://example.test/page')])
     expect(view.addFeedback.mock.calls[0]?.[1]).toContain('#hero')
     expect(view.addFeedback.mock.calls[0]?.[1]).toContain('Change this heading')
+    expect(view.addFeedback.mock.calls[0]?.[1]).toContain('Component Hero\nSource /src/Hero.tsx:14:3')
     expect(raster.mock.calls[0]?.[1]).toEqual([expect.objectContaining({ kind: 'element', selector: '#hero' })])
     expect(view.onClose).toHaveBeenCalledOnce()
+  })
+
+  it('inserts voice into the annotation comment without replacing newer edits or staging it early', async () => {
+    let voice: BrowserAnnotationVoiceOwner | undefined
+    const view = fixture(undefined, (owner) => { voice = owner; return null })
+    const input = await view.findByRole('textbox')
+    fireEvent.change(input, { target: { value: 'Please ' } })
+    const span = voice!.inputActions.captureInsertion()
+    fireEvent.change(input, { target: { value: 'Please check ' } })
+    expect(voice!.inputActions.insertText('old attempt', span)).toBe(false)
+    if (!(input instanceof HTMLTextAreaElement)) throw new Error('Annotation comment is not a textarea')
+    input.setSelectionRange(13, 13)
+    const fresh = voice!.inputActions.captureInsertion()
+    act(() => { expect(voice!.inputActions.insertText('this heading', fresh)).toBe(true) })
+    expect(view.getByRole('textbox')).toHaveProperty('value', 'Please check this heading')
+    expect(view.addFeedback).not.toHaveBeenCalled()
   })
 
   it('retains feedback when the composer refuses it', async () => {

@@ -767,8 +767,25 @@
   box-shadow: 0 4px 16px #0003;
 }
 
-.annotationComposer > :last-child {
+.annotationComposer[data-dictating] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.annotationComposer[data-dictating] .annotationComment {
+  width: 100%;
+}
+
+.annotationComposerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.annotationComposerActions > :last-child {
   flex-shrink: 0;
+  margin-inline-start: auto;
 }
 
 .accountMenu {

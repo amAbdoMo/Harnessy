@@ -46,9 +46,17 @@ it('selects the actual element at the requested point without reading form value
       const selection: unknown = new Script(scripts[0]!.code).runInContext(dom.getInternalVMContext())
       return selection
     }
-    const guest = { isDestroyed: () => false, executeJavaScriptInIsolatedWorld: execute }
+    const guest = { isDestroyed: () => false, getURL: () => 'https://example.test/', executeJavaScriptInIsolatedWorld: execute,
+      executeJavaScript: async (script: string) => new Script(script).runInContext(dom.getInternalVMContext()) }
     expect(await pickBrowserElement(guest, { x: 20, y: 30 })).toMatchObject({
       selector: 'html > body > section > button:nth-of-type(2)', tagName: 'button', text: 'Book a call',
+    })
+    Object.defineProperty(element, '__reactFiber$fixture', { enumerable: true, value: {
+      _debugOwner: { type: function BookButton() {} },
+      _debugSource: { fileName: '/src/BookButton.tsx', lineNumber: 14, columnNumber: 3 },
+    } })
+    expect((await pickBrowserElement(guest, { x: 20, y: 30 }))?.component).toEqual({
+      name: 'BookButton', source: { file: '/src/BookButton.tsx', line: 14, column: 3 },
     })
     element = dom.window.document.querySelector('input')!
     expect(await pickBrowserElement(guest, { x: 20, y: 30 })).toMatchObject({ tagName: 'input', text: '' })
@@ -57,6 +65,7 @@ it('selects the actual element at the requested point without reading form value
 
 it('rejects invalid coordinates before running page code', async () => {
   const execute = vi.fn()
-  await expect(pickBrowserElement({ isDestroyed: () => false, executeJavaScriptInIsolatedWorld: execute }, { x: -1, y: 1 })).rejects.toThrow('coordinates')
+  await expect(pickBrowserElement({ isDestroyed: () => false, getURL: () => 'https://example.test/',
+    executeJavaScriptInIsolatedWorld: execute, executeJavaScript: execute }, { x: -1, y: 1 })).rejects.toThrow('coordinates')
   expect(execute).not.toHaveBeenCalled()
 })

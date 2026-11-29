@@ -30,7 +30,7 @@ export async function captureBrowserAnnotation(guest: AnnotationGuest): Promise<
   return { png: png.toString('base64'), width, height, viewportWidth: viewport.width, viewportHeight: viewport.height, url, title }
 }
 
-const PICK_ELEMENT = `(point => {
+const ELEMENT_AT_POINT = `(point => {
   let element = document.elementFromPoint(point.x, point.y);
   if (!element) return null;
   while (element.shadowRoot) {
@@ -38,6 +38,12 @@ const PICK_ELEMENT = `(point => {
     if (!inner || inner === element) break;
     element = inner;
   }
+  return element;
+})`
+
+const PICK_ELEMENT = `(point => {
+  const element = ${ELEMENT_AT_POINT}(point);
+  if (!element) return null;
   const rect = element.getBoundingClientRect();
   const parts = [];
   for (let node = element; node && node.nodeType === 1; node = node.parentElement) {
@@ -51,6 +57,65 @@ const PICK_ELEMENT = `(point => {
     rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } };
 })`
 
+const READ_REACT_COMPONENT = `((point, tagName) => {
+  const element = ${ELEMENT_AT_POINT}(point);
+  if (!element || element.tagName.toLowerCase() !== tagName) return null;
+  const key = Object.keys(element).find(name => name.startsWith('__reactFiber$') || name.startsWith('__reactInternalInstance$'));
+  if (!key) return null;
+  const fiber = element[key];
+  let owner = fiber?._debugOwner ?? fiber?.return;
+  let name;
+  for (let depth = 0; owner && depth < 32; depth++, owner = owner.return) {
+    const type = owner.type;
+    if (typeof type !== 'function' && (type === null || typeof type !== 'object')) continue;
+    name = type.displayName || type.name || type.render?.displayName || type.render?.name || type.type?.name;
+    if (typeof name === 'string' && name.trim()) break;
+  }
+  const source = fiber?._debugSource ?? owner?._debugSource;
+  const stack = fiber?._debugStack?.stack ?? owner?._debugStack?.stack;
+  return {
+    name: typeof name === 'string' ? name.slice(0, 160) : undefined,
+    file: typeof source?.fileName === 'string' ? source.fileName.slice(0, 512) : undefined,
+    line: typeof source?.lineNumber === 'number' ? source.lineNumber : undefined,
+    column: typeof source?.columnNumber === 'number' ? source.columnNumber : undefined,
+    stack: typeof stack === 'string' ? stack.slice(0, 8192) : undefined,
+  };
+})`
+
+function sourceLocation(file: unknown, line: unknown, column: unknown): NonNullable<BrowserPickedElement['component']>['source'] {
+  if (typeof file !== 'string' || file.length > 512 || /[\r\n]/u.test(file)
+    || typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1) return undefined
+  const path = file.split(/[?#]/u, 1)[0]?.trim()
+  if (!path) return undefined
+  return { file: path, line,
+    ...(typeof column === 'number' && Number.isSafeInteger(column) && column > 0 ? { column } : {}) }
+}
+
+function stackLocation(stack: unknown): NonNullable<BrowserPickedElement['component']>['source'] {
+  if (typeof stack !== 'string' || stack.length > 8192) return undefined
+  for (const frame of stack.split('\n').slice(1, 16)) {
+    const text = frame.trim()
+    if (!text.startsWith('at ')) continue
+    const trace = text.slice(Math.max(3, text.lastIndexOf('(') + 1))
+    const match = /^(.+?):(\d+):(\d+)\)?$/u.exec(trace)
+    const file = match?.[1]
+    if (file === undefined || /node_modules|react[-\w.]*\.(?:js|mjs)\b/u.test(file)) continue
+    const location = sourceLocation(file, Number(match?.[2]), Number(match?.[3]))
+    if (location !== undefined) return location
+  }
+  return undefined
+}
+
+function readComponentDetails(value: unknown): BrowserPickedElement['component'] {
+  if (typeof value !== 'object' || value === null) return undefined
+  const name = 'name' in value && typeof value.name === 'string' && value.name.length <= 160 && !/[\r\n]/u.test(value.name)
+    ? value.name.trim() : undefined
+  const source = sourceLocation('file' in value ? value.file : undefined, 'line' in value ? value.line : undefined,
+    'column' in value ? value.column : undefined) ?? stackLocation('stack' in value ? value.stack : undefined)
+  if (!name && source === undefined) return undefined
+  return { ...(name ? { name } : {}), ...(source === undefined ? {} : { source }) }
+}
+
 function isPickedElement(value: unknown): value is BrowserPickedElement {
   if (typeof value !== 'object' || value === null || !('selector' in value) || typeof value.selector !== 'string'
     || !('tagName' in value) || typeof value.tagName !== 'string' || !('text' in value) || typeof value.text !== 'string'
@@ -62,17 +127,27 @@ function isPickedElement(value: unknown): value is BrowserPickedElement {
     && 'height' in rect && typeof rect.height === 'number' && Number.isFinite(rect.height) && rect.height >= 0
 }
 
-/** @param guest - exact live guest belonging to the requesting renderer. @param point - CSS viewport coordinates.
- * @returns bounded element context, or null when no element occupies that point; form values are omitted.
+/**
+ * Pick DOM context in isolation and enrich it with development metadata reported by the same page.
+ * @param guest - exact live guest belonging to the requesting renderer.
+ * @param point - CSS viewport coordinates.
+ * @returns bounded context or null when no element occupies that point. Form values are omitted.
  */
-export async function pickBrowserElement(guest: Pick<WebContents, 'executeJavaScriptInIsolatedWorld' | 'isDestroyed'>,
+export async function pickBrowserElement(guest: Pick<WebContents, 'executeJavaScriptInIsolatedWorld' | 'executeJavaScript' | 'getURL' | 'isDestroyed'>,
   point: { readonly x: number; readonly y: number }): Promise<BrowserPickedElement | null> {
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.y < 0
     || point.x > 8192 || point.y > 8192) throw new Error('Browser selection coordinates are invalid')
   if (guest.isDestroyed()) throw new Error('Browser tab is closed')
+  const url = guest.getURL()
   const selected: unknown = await guest.executeJavaScriptInIsolatedWorld(999, [{ code: `${PICK_ELEMENT}(${JSON.stringify(point)})` }])
   if (guest.isDestroyed()) throw new Error('Browser tab is closed')
+  if (guest.getURL() !== url) throw new Error('Browser page changed during selection')
   if (selected === null) return null
   if (!isPickedElement(selected)) throw new Error('Browser selection returned invalid element context')
-  return selected
+  let details: unknown
+  try { details = await guest.executeJavaScript(`${READ_REACT_COMPONENT}(${JSON.stringify(point)}, ${JSON.stringify(selected.tagName)})`) }
+  catch (_error: unknown) { /* An unavailable page-world reader leaves the ordinary DOM context intact. */ }
+  if (guest.isDestroyed() || guest.getURL() !== url) throw new Error('Browser page changed during selection')
+  const component = readComponentDetails(details)
+  return component === undefined ? selected : { ...selected, component }
 }

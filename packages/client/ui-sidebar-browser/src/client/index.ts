@@ -3,6 +3,7 @@ import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@deepseek-ai/dsh-api-settings-controller/remote'
 import type { Context } from '@deepseek-ai/cordis'
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -41,6 +42,7 @@ export type { BrowserPage, BrowserPageFactory, BrowserPageOptions } from './brow
 export type { NativeBrowser, NativeBrowserPageRequest } from './browser/native-browser.ts'
 export type { BrowserPresentation } from './view/BrowserPresentation.ts'
 export type { BrowserFailure, BrowserHistoryEntry, BrowserNavigationStatus, BrowserTabState } from './browser/BrowserPersistence.ts'
+export type { BrowserAnnotationVoiceOwner } from './view/BrowserFeedback.tsx'
 export type { SidebarBrowserKey } from './locales.ts'
 export type { WebsiteProfileCommands, WebsiteProfileNotice, WebsiteProfilesModel, WebsiteProfilesState } from './browser/profiles.ts'
 export type { BrowserState } from './browser/store.ts'
@@ -239,6 +241,7 @@ export function apply(ctx: Context): void {
       children: {
         'sidebar.right.pane.tab.browser.profiles': { kind: 'single', scope: 'session' },
         'sidebar.right.pane.tab.browser.responsive': { kind: 'single', scope: 'session' },
+        'sidebar.right.pane.tab.browser.annotation.voice': { kind: 'single', scope: 'session' },
       },
       inject: (sessionId, actions) => {
         let face = controllers.get(sessionId)
@@ -250,6 +253,10 @@ export function apply(ctx: Context): void {
             listLocalServers: desktop?.listLocalServers,
             historyWorkspaces: desktop?.listLocalServers === undefined ? undefined : scope.workspaces.list,
             captureFiles: desktop?.captureFiles,
+            openVoiceSetup: desktop === undefined ? undefined : () => {
+              const panel = 'plugins' as MainPanelId
+              if (scope.slots.entries('main').some(entry => entry.options.key === panel)) scope.get('layout')?.selectPanel(panel)
+            },
             addFeedback: desktop === undefined ? undefined : (file, text) => {
               const actx = scope.sessions.scope(sessionId)
               const conversation = actx?.get('conversation')

@@ -60,7 +60,7 @@ function SandboxPolicyIcon({ sandboxed }: { readonly sandboxed: boolean }): Reac
 /** Browser body props assembled by the tab seat. */
 export type BrowserBodyProps = PropsRuntime<'sidebar.right.pane.tab'>
   & PropsStore<BrowserStore>
-  & PropsRenderSlots<'sidebar.right.pane.tab.browser.profiles' | 'sidebar.right.pane.tab.browser.responsive'>
+  & PropsRenderSlots<'sidebar.right.pane.tab.browser.profiles' | 'sidebar.right.pane.tab.browser.responsive' | 'sidebar.right.pane.tab.browser.annotation.voice'>
   & InjectFace<BrowserResponsiveInjected>
   & PropsLocale<'sidebarBrowser'>
   & InjectFace<BrowserInjected>
@@ -421,7 +421,10 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
           {takeoverFailed && <p className={css.failure} role="alert">{t('control.failed')}</p>}
           {feedbackOpen && props.addFeedback !== undefined && <BrowserFeedback
             capture={() => props.capture(tab.id)} pick={point => props.pick(tab.id, point)}
-            addFeedback={props.addFeedback} onClose={() => { setFeedbackOpen(false) }} t={t} />}
+            addFeedback={props.addFeedback} onClose={() => { setFeedbackOpen(false) }}
+            renderVoice={tab.visible
+              ? (owner, fallback) => renderSlot('sidebar.right.pane.tab.browser.annotation.voice', owner, { fallback }) : undefined}
+            openVoiceSetup={tab.visible ? props.openVoiceSetup : undefined} t={t} />}
           {restoreTarget !== undefined && <section className={css.restore} aria-label={t('restore.previous')}>
             <p className={css.restoreLabel}>{t('restore.previous')}</p>
             <p className={css.restoreTitle}>{restoreTarget.title}</p>

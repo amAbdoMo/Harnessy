@@ -442,6 +442,11 @@ export interface BrowserPickedElement {
   readonly selector: string
   readonly tagName: string
   readonly text: string
+  /** Development metadata reported by the visited page. */
+  readonly component?: {
+    readonly name?: string
+    readonly source?: { readonly file: string; readonly line: number; readonly column?: number }
+  }
   readonly rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 }
 
