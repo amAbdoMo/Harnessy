@@ -23,6 +23,8 @@
     "apps/desktop/src/browser-certificates.ts",
     "apps/desktop/src/browser-human-command.ts",
     "apps/desktop/src/browser-preview-viewport.ts",
+    "apps/desktop/src/browser-website-download.ts",
+    "apps/desktop/src/browser-website-popup.ts",
     "apps/desktop/src/website-profiles.ts",
     "apps/desktop/src/website-profile-errors.ts",
     "apps/desktop/src/ipc.ts",

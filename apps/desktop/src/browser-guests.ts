@@ -9,6 +9,10 @@ import { executeHumanBrowserCommand } from './browser-human-command.ts'
 import { BrowserPreviewViewport } from './browser-preview-viewport.ts'
 import { DesktopWebsiteProfiles, type DesktopWebsiteAccount, type DesktopWebsitePairing } from './website-profiles.ts'
 import { WebsiteProfileError } from './website-profile-errors.ts'
+import { saveWebsiteDownload } from './browser-website-download.ts'
+import { bindWebsitePopup, websitePopupOptions } from './browser-website-popup.ts'
+
+const POPUP_GESTURE_MS = 5_000
 
 function websitePartition(id: DesktopWebsiteProfileId): string {
   return `persist:dsh-website-${id}`
@@ -37,6 +41,7 @@ interface GuestLease {
   closeGuest?: () => void
   releaseCertificates?: () => void
   releaseInput?: (() => void) | undefined
+  popupGestureAt?: number
 }
 
 function parseBrowserDefaults(input: unknown): DesktopBrowserDefaults | undefined {
@@ -58,6 +63,12 @@ interface NativeGuestDrain {
   close(retry?: boolean): void
 }
 
+interface BrowserWebsiteActions {
+  canAct(owner: WebContents, lease: DesktopBrowserLeaseId): boolean
+  popupTitle(origin: string): string
+  downloadFailed(owner: WebContents): void
+}
+
 /** Exact live native identity of an attached, non-releasing website guest. */
 export interface DesktopWebsiteGuestInspection {
   readonly owner: WebContents
@@ -71,6 +82,11 @@ export class DesktopBrowserGuests {
   private readonly leases = new Map<DesktopBrowserLeaseId, GuestLease>()
   private readonly nativeGuests = new Set<NativeGuestDrain>()
   private readonly nativeRecords = new WeakSet<WebContents>()
+  private readonly websitePopups = new Map<number, {
+    readonly id: DesktopBrowserLeaseId
+    readonly lease: GuestLease
+    readonly window: BrowserWindow
+  }>()
   private readonly invalidationListeners = new Set<(owner: WebContents, lease: DesktopBrowserLeaseId) => void | Promise<void>>()
 
   private readonly profilePartitions = new Set<DesktopWebsiteProfileId>()
@@ -80,10 +96,29 @@ export class DesktopBrowserGuests {
    * @param websiteNavigation - request-owner policy through admission and drainage; omitted only for guests without request authority.
    * @param confirmCertificate - human consent for valid-date local-device authority/name failures in lease-exclusive Sessions;
    * shared Sessions remain ineligible and certificate consent never grants website request authority.
+   * @param websiteActions - optional Windows adapters for user downloads and sign-in windows.
    */
   constructor(private readonly hostUrl: () => string | undefined,
     private readonly websiteNavigation?: (owner: WebContents, lease: DesktopBrowserLeaseId, address?: string) => boolean,
-    private readonly confirmCertificate?: ConfirmBrowserCertificate) {}
+    private readonly confirmCertificate?: ConfirmBrowserCertificate,
+    private readonly websiteActions?: BrowserWebsiteActions) {}
+
+  /** @param owner - owning application renderer. @param id - exact tab lease whose popups must close. */
+  closeWebsitePopups(owner: WebContents, id: DesktopBrowserLeaseId): void {
+    const lease = this.leases.get(id)
+    if (lease?.owner !== owner) return
+    delete lease.popupGestureAt
+    for (const popup of this.websitePopups.values()) {
+      if (popup.id === id && popup.lease === lease && !popup.window.isDestroyed()) popup.window.destroy()
+    }
+  }
+
+  /** Close sign-in windows when their opener loses permission to browse as the user. */
+  recheckWebsitePopups(): void {
+    for (const popup of this.websitePopups.values()) {
+      if (!this.permitsWebsiteAction(popup.id, popup.lease)) this.closeWebsitePopups(popup.lease.owner, popup.id)
+    }
+  }
 
   /**
    * Sign-out and forgetting join every related guest release; any failure retains authentication storage.
@@ -721,9 +756,50 @@ export class DesktopBrowserGuests {
     guest.on('render-process-gone', () => { invalidate(); close() })
     const humanInputAllowed = (): boolean => bound === undefined || bound.lease.profile === undefined
       || this.websiteNavigation?.(owner, bound.id) !== false
-    guest.on('before-input-event', (event) => { if (!humanInputAllowed()) event.preventDefault() })
-    guest.on('before-mouse-event', (event) => { if (!humanInputAllowed()) event.preventDefault() })
-    guest.setWindowOpenHandler(({ url, postBody }) => {
+    const rememberPopupGesture = (): void => {
+      if (bound !== undefined && usable() && this.permitsWebsiteAction(bound.id, bound.lease)) {
+        bound.lease.popupGestureAt = performance.now()
+      }
+    }
+    guest.on('before-input-event', (event, key) => {
+      if (!humanInputAllowed()) event.preventDefault()
+      else if (key.type === 'keyDown' && !key.isAutoRepeat && (key.key === 'Enter' || key.key === ' ')) rememberPopupGesture()
+    })
+    guest.on('before-mouse-event', (event, mouse) => {
+      if (!humanInputAllowed()) event.preventDefault()
+      else if (mouse.type === 'mouseDown' && mouse.button === 'left') rememberPopupGesture()
+    })
+    if (this.websiteActions !== undefined) {
+      guest.on('did-start-navigation', (event) => {
+        if (bound !== undefined && event.isMainFrame && !event.isSameDocument) delete bound.lease.popupGestureAt
+      })
+    }
+    guest.on('did-create-window', (popup) => {
+      const actions = this.websiteActions
+      if (actions === undefined || bound === undefined || !usable() || !this.permitsWebsiteAction(bound.id, bound.lease)
+        || !this.allowedNavigation(guest.getURL()) || popup.webContents.session !== guest.session) {
+        popup.destroy()
+        return
+      }
+      const { id, lease } = bound
+      const childId = popup.webContents.id
+      this.websitePopups.set(childId, { id, lease, window: popup })
+      popup.once('closed', () => { this.websitePopups.delete(childId) })
+      bindWebsitePopup(popup, address => this.permitsWebsiteAction(id, lease)
+        && (address === 'about:blank' || this.allowedLeaseNavigation(id, lease, address)), actions.popupTitle,
+      new URL(guest.getURL()).origin)
+    })
+    guest.setWindowOpenHandler(({ url, disposition, postBody }) => {
+      const actions = this.websiteActions
+      if (actions !== undefined && disposition === 'new-window') {
+        if (!usable() || bound === undefined || !this.permitsWebsiteAction(bound.id, bound.lease)
+          || (!this.allowedNavigation(url) && url !== 'about:blank')
+          || performance.now() - (bound.lease.popupGestureAt ?? -Infinity) > POPUP_GESTURE_MS
+          || !this.allowedNavigation(guest.getURL())) return { action: 'deny' }
+        const openerOrigin = new URL(guest.getURL()).origin
+        delete bound.lease.popupGestureAt
+        return { action: 'allow', overrideBrowserWindowOptions: websitePopupOptions(guest.session, actions.popupTitle(openerOrigin)) }
+      }
       if (usable() && bound !== undefined && postBody === undefined && this.allowedNavigation(url)
         && (bound.lease.profile === undefined || this.websiteNavigation?.(owner, bound.id) !== false)) {
         const request: DesktopBrowserOpenRequest = { lease: bound.id, url: new URL(url).href }
@@ -823,6 +899,7 @@ export class DesktopBrowserGuests {
   private invalidate(id: DesktopBrowserLeaseId, lease: GuestLease): void {
     if (lease.invalidated) return
     lease.invalidated = true
+    this.closeWebsitePopups(lease.owner, id)
     lease.releaseCertificates?.()
     delete lease.releaseCertificates
     const settlements: Promise<void>[] = []
@@ -869,12 +946,41 @@ export class DesktopBrowserGuests {
       && this.websiteNavigation?.(lease.owner, id, url) !== false
   }
 
+  private permitsWebsiteAction(id: DesktopBrowserLeaseId, lease: GuestLease): boolean {
+    return this.websiteActions !== undefined && this.leases.get(id) === lease
+      && !lease.invalidated && lease.release === undefined && lease.certificateOrigin === undefined
+      && !lease.owner.isDestroyed() && lease.guest !== undefined && !lease.guest.isDestroyed()
+      && (lease.profile === undefined || this.websiteNavigation?.(lease.owner, id) !== false)
+      && this.websiteActions.canAct(lease.owner, id)
+  }
+
   private configureSession(browserSession: Session, isolated?: GuestLease): void {
     browserSession.setPermissionRequestHandler((_contents, _permission, callback) => { callback(false) })
     browserSession.setPermissionCheckHandler(() => false)
     browserSession.setDevicePermissionHandler(() => false)
     browserSession.setDisplayMediaRequestHandler((_request, callback) => { callback({}) })
-    browserSession.on('will-download', (event) => { event.preventDefault() })
+    browserSession.on('will-download', (event, item, source) => {
+      const actions = this.websiteActions
+      const popup = this.websitePopups.get(source?.id)
+      const origin = popup === undefined ? [...this.leases].find(([, lease]) => lease.guest === source && source !== undefined)
+        : [popup.id, popup.lease] as const
+      if (actions === undefined || origin === undefined || source === undefined || source.isDestroyed()
+        || source.session !== browserSession || !item.hasUserGesture() || !this.permitsWebsiteAction(...origin)) {
+        event.preventDefault()
+        return
+      }
+      const [id, lease] = origin
+      const chain = item.getURLChain()
+      if (chain.length === 0 || !chain.every(address => this.allowedLeaseNavigation(id, lease, address)
+        || (address.startsWith('blob:') && this.allowedNavigation(source.getURL()) && URL.canParse(address)
+          && new URL(address).origin === new URL(source.getURL()).origin))) {
+        event.preventDefault()
+        return
+      }
+      const failed = (): void => { actions.downloadFailed(lease.owner) }
+      try { saveWebsiteDownload(item, failed) }
+      catch (_error: unknown) { event.preventDefault(); failed() }
+    })
     browserSession.webRequest.onBeforeRequest((details, callback) => {
       const url = new URL(details.url)
       const network = ['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)
@@ -886,6 +992,12 @@ export class DesktopBrowserGuests {
           && lease.devToolsFrontend?.id === details.webContentsId && lease.devToolsRequested === true)
       }
       if (isolated !== undefined && (isolated.invalidated || isolated.release !== undefined)) cancel = true
+      const popup = this.websitePopups.get(details.webContentsId ?? -1)
+      if (!cancel && popup !== undefined) {
+        cancel = !this.permitsWebsiteAction(popup.id, popup.lease)
+          || (details.resourceType === 'mainFrame' && details.url !== 'about:blank'
+            && !this.allowedLeaseNavigation(popup.id, popup.lease, details.url))
+      }
       if (!cancel && network && details.resourceType === 'mainFrame') {
         const match = [...this.leases].find(([, lease]) => lease.guest?.id === details.webContentsId)
         if (match !== undefined) {

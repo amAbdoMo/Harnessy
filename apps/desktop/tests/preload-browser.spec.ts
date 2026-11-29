@@ -21,11 +21,13 @@ beforeEach(() => { ipc.on.mockClear(); ipc.invoke.mockClear() })
 
 it('exposes no arbitrary IPC, native objects, or Agent control through profile-wide permissions', async () => {
   const bridge = createDesktopBrowserBridge()
+  const windows = process.platform === 'win32'
+    ? ['captureFiles', 'clearData', 'listLocalServers', 'onPopoutChanged', 'saveScreenshot', 'setAppearance', 'setPopout'] : []
   expect(Object.keys(bridge).sort()).toEqual([
     'acquire', 'beginPhoneShare', 'beginRemoteShare', 'bind', 'capture', 'captureRecordingFrame', 'command', 'completeOpen', 'control', 'endRemoteShare',
     'onAgentOpen', 'onControlChanged', 'onOpenRequested', 'onReacquireRequested', 'onRemoteShareEnded', 'openDevTools',
-    'pick', 'profiles', 'projectAccess', 'release', 'requests', 'setZoom', 'status',
-  ])
+    'pick', 'profiles', 'projectAccess', 'release', 'requests', 'setZoom', 'status', ...windows,
+  ].sort())
   expect(Object.keys(bridge.requests).sort()).toEqual(['acknowledge', 'list', 'onChanged', 'onPrepared', 'prepare', 'resume', 'takeover', 'visible'])
   expect(Object.keys(bridge.projectAccess ?? {}).sort()).toEqual(['list', 'set'])
   await bridge.projectAccess?.list()
@@ -34,12 +36,12 @@ it('exposes no arbitrary IPC, native objects, or Agent control through profile-w
   await bridge.projectAccess?.set(project, false)
   expect(ipc.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.browserProjectAccessSet, project, false)
   await bridge.acquire('cwd:/workspace', 'https://192.168.1.10/')
-  expect(ipc.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.browserAcquire, 'cwd:/workspace', 'https://192.168.1.10/', undefined)
+  expect(ipc.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.browserAcquire, 'cwd:/workspace', 'https://192.168.1.10/', undefined, undefined)
   await bridge.acquire('cwd:/workspace')
-  expect(ipc.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.browserAcquire, 'cwd:/workspace', undefined, undefined)
+  expect(ipc.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.browserAcquire, 'cwd:/workspace', undefined, undefined, undefined)
   const defaults = { zoomFactor: 1.25, appearance: 'dark' } as const
   await bridge.acquire('cwd:/workspace', undefined, defaults)
-  expect(ipc.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.browserAcquire, 'cwd:/workspace', undefined, defaults)
+  expect(ipc.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.browserAcquire, 'cwd:/workspace', undefined, defaults, undefined)
   await bridge.command(RECEIPT.lease, { kind: 'navigate', url: 'https://portal.example.test/next', revision: 9 })
   expect(ipc.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.browserCommand, RECEIPT.lease,
     { kind: 'navigate', url: 'https://portal.example.test/next', revision: 9 })

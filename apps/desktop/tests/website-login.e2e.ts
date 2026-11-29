@@ -701,6 +701,153 @@ describe('native dialog source helper', () => {
 })
 
 describe.skipIf(missing.length > 0)(`built Native Website login${missing.length ? ` (missing artifacts: ${missing.join(', ')})` : ''}`, () => {
+  it.skipIf(process.platform !== 'win32')('saves website downloads and completes a native sign-in popup in a disposable profile',
+    { timeout: 180_000, retry: 0 }, async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-browser-download-popup-'))
+      const env = childEnvironment(root)
+      env.DEEPSEEK_API_KEY = 'fixture-key-not-an-external-credential'
+      const model = websiteModelFixture()
+      const payload = 'disposable browser report\n'
+      let application = ''
+      let identity = ''
+      const provider = createServer((_request, response) => {
+        response.setHeader('Content-Type', 'text/html; charset=utf-8')
+        response.end(`<!doctype html><title>Disposable provider</title>
+          <button id="nested" onclick="this.textContent = window.open('/nested', '', 'popup') ? 'opened' : 'blocked'">Try nested</button>
+          <a href="${application}/callback">Complete sign in</a>`)
+      })
+      const website = createServer((request, response) => {
+        if (request.url === '/report' || request.url === '/background-report') {
+          const name = request.url === '/report' ? 'report.txt' : 'background.txt'
+          response.setHeader('Content-Disposition', `attachment; filename="${name}"`)
+          response.setHeader('Content-Type', 'text/plain')
+          response.end(payload)
+          return
+        }
+        if (request.url === '/status') {
+          response.end(request.headers.cookie?.includes('popup-sign-in=confirmed') ? 'signed in' : 'signed out')
+          return
+        }
+        response.setHeader('Content-Type', 'text/html; charset=utf-8')
+        if (request.url === '/callback') {
+          response.setHeader('Set-Cookie', 'popup-sign-in=confirmed; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax')
+          response.end(`<!doctype html><title>Returning to opener</title><script>
+            window.opener?.postMessage('signed-in', location.origin)
+            window.close()
+          </script>`)
+        } else {
+          response.end(`<!doctype html><title>Download and sign-in fixture</title>
+          <a id="download" href="/report" download>Download report</a>
+          <a id="background" href="/background-report" download hidden></a>
+          <button id="login" onclick="window.open('${identity}/authorize', 'fixture-login', 'popup,width=560,height=660')">Sign in</button>
+          <p id="state">signed out</p>
+          <script>
+            addEventListener('message', async event => {
+              if (event.origin === location.origin && event.data === 'signed-in') {
+                document.querySelector('#state').textContent = await fetch('/status').then(response => response.text())
+              }
+            })
+          </script>`)
+        }
+      })
+      let app: ElectronApplication | undefined
+      let failure: unknown
+      try {
+        application = await listen(website)
+        identity = await listen(provider)
+        const modelUrl = await listen(model.server)
+        await new DesktopProjectManager(resolveDesktopPaths(env.DSH_HOME, env.DSH_DESKTOP_PROFILE_DIR), { dsh: project }).applyRelease()
+        writeFileSync(join(env.DSH_DESKTOP_PROFILE_DIR!, 'cordis.patch.yml'),
+          '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n'
+          + `- id: llm-deepseek\n  disabled: false\n  config:\n    baseURL: ${modelUrl}\n    thinking: disabled\n`
+          + '- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n    reasoningEffort: off\n')
+        const downloads = join(root, 'Downloads')
+        mkdirSync(downloads)
+        writeFileSync(join(downloads, 'report.txt'), 'keep the existing file')
+        const active = await launchBrowserAcceptanceDesktop(env)
+        app = active
+        await active.evaluate(({ app: nativeApp }, path) => { nativeApp.setPath('downloads', path) }, downloads)
+        const page = await englishBrowserAcceptancePage(active)
+        const composer = page.locator('[data-composer-input][contenteditable="true"]').last()
+        await composer.waitFor({ timeout: 120_000 })
+        await composer.fill('Create a chat for the browser download and sign-in test. Reply without tools.')
+        await composer.press('Enter')
+        await page.locator('[data-chat-turn]').getByText('Website acceptance', { exact: true }).last().waitFor({ timeout: 60_000 })
+        await page.locator('[data-sidebar-right-expand]').click()
+        await page.locator('[data-sidebar-right-guide-entry="browser"]').click()
+        await page.getByRole('button', { name: 'Saved website profiles', exact: true }).click()
+        await page.getByRole('menuitem', { name: 'New saved profile…', exact: true }).click()
+        const form = page.getByRole('dialog', { name: 'New saved profile', exact: true })
+        await form.getByLabel('Name', { exact: true }).fill('Disposable sign-in profile')
+        await form.getByLabel('Site address', { exact: true }).fill(application)
+        await form.getByRole('button', { name: 'Create', exact: true }).click()
+        await form.waitFor({ state: 'hidden' })
+        const guest = await activeBrowserGuest(page)
+        await expect.poll(() => state(active, guest)).toBe('signed out')
+        const webview = page.locator('webview[data-sidebar-browser-frame]:visible')
+        const clickGuest = async (target: 'login' | 'download'): Promise<void> => {
+          const position = await active.evaluate(({ webContents }, { id, target }) =>
+            webContents.fromId(id)!.executeJavaScript(`(() => {
+              const rect = document.getElementById(${JSON.stringify(target)}).getBoundingClientRect()
+              return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+            })()`), { id: guest, target })
+          await webview.click({ position })
+        }
+        const wasBlocked = await active.evaluate(({ webContents }, { id, identity }) =>
+          webContents.fromId(id)!.executeJavaScript(`window.open(${JSON.stringify(identity + '/authorize')}, 'unrequested', 'popup') === null`, false),
+        { id: guest, identity })
+        expect(wasBlocked).toBe(true)
+        const decision = join(root, 'background-download-decision')
+        await active.evaluate(({ webContents }, { id, path }) => {
+          webContents.fromId(id)!.session.once('will-download', (event) => {
+            process.getBuiltinModule('node:fs')!.writeFileSync(path, String(event.defaultPrevented))
+          })
+          void webContents.fromId(id)!.executeJavaScript("document.getElementById('background').click()", false)
+        }, { id: guest, path: decision })
+        await expect.poll(() => readFile(decision, 'utf8').catch(() => '')).toBe('true')
+
+        await clickGuest('download')
+        await expect.poll(() => readFile(join(downloads, 'report (1).txt'), 'utf8').catch(() => '')).toBe(payload)
+        expect(await readFile(join(downloads, 'report.txt'), 'utf8')).toBe('keep the existing file')
+        expect(await readdir(downloads)).toHaveLength(2)
+
+        await clickGuest('login')
+        await expect.poll(() => active.windows().map(window => window.url())).toContain(identity + '/authorize')
+        const popup = active.windows().find(window => window.url() === identity + '/authorize')!
+        const windowInfo = () => active.evaluate(({ BrowserWindow }, provider) => BrowserWindow.getAllWindows()
+          .find(window => window.webContents.getURL() === provider)?.getTitle(), identity + '/authorize')
+        await expect.poll(windowInfo).toBe('Website sign-in — ' + identity)
+        expect(await popup.evaluate(() => ({ opener: window.opener !== null, node: typeof process }))).toEqual({
+          opener: true, node: 'undefined',
+        })
+        await popup.getByRole('button', { name: 'Try nested', exact: true }).click()
+        await popup.getByRole('button', { name: 'blocked', exact: true }).waitFor()
+        await popup.getByRole('link', { name: 'Complete sign in', exact: true }).click({ noWaitAfter: true })
+        await expect.poll(() => state(active, guest)).toBe('signed in')
+        await expect.poll(() => popup.isClosed()).toBe(true)
+        expect(await activeBrowserGuest(page)).toBe(guest)
+        await clickGuest('login')
+        await expect.poll(() => active.windows().map(window => window.url())).toContain(identity + '/authorize')
+        const pendingLogin = active.windows().find(window => window.url() === identity + '/authorize')!
+        await active.evaluate(({ webContents }, id) => { webContents.fromId(id)!.close({ waitForBeforeUnload: false }) }, guest)
+        await expect.poll(() => pendingLogin.isClosed()).toBe(true)
+        expect(model.errors).toEqual([])
+      } catch (error) { failure = error; throw error }
+      finally {
+        model.dispose()
+        const cleanupErrors: unknown[] = []
+        if (app !== undefined) { try { await stopDesktop(app, env) } catch (error) { cleanupErrors.push(error) } }
+        for (const server of [website, provider, model.server]) {
+          if (server.listening) { try { await closeServer(server) } catch (error) { cleanupErrors.push(error) } }
+        }
+        if (failure === undefined && cleanupErrors.length === 0) await removeOwned(root)
+        else cleanupErrors.push(new Error(`Native download and popup test retained diagnostics: ${root}`))
+        if (cleanupErrors.length > 0) {
+          throw new AggregateError([...(failure === undefined ? [] : [failure]), ...cleanupErrors], 'Native download and popup test failed')
+        }
+      }
+    })
+
   it.skipIf(process.platform !== 'win32')('saves Windows camera screenshots and Shift-click recordings with file actions', { timeout: 180_000, retry: 0 }, async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-browser-camera-'))
     const env = childEnvironment(root)

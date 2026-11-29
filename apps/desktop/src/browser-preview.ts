@@ -139,7 +139,8 @@ export class DesktopBrowserPreview {
    * @param allowsProject - current Main-owned policy for the Host's project identity.
    */
   constructor(private readonly guests: Pick<DesktopBrowserGuests,
-    'inspectBrowser' | 'onInvalidated' | 'allowsBrowserAddress' | 'command' | 'setZoom' | 'openLocalDevTools' | 'closeLocalDevTools'>,
+    'inspectBrowser' | 'onInvalidated' | 'allowsBrowserAddress' | 'command' | 'setZoom' | 'openLocalDevTools'
+    | 'closeLocalDevTools' | 'closeWebsitePopups'>,
   private readonly window: () => WebContents | undefined,
   private readonly profiles: () => Promise<readonly DesktopWebsiteProfile[]>,
   private readonly allowsProject?: (projectId: BrowserProjectId) => Promise<boolean>) {
@@ -231,7 +232,11 @@ export class DesktopBrowserPreview {
   async control(owner: WebContents, lease: DesktopBrowserLeaseId, human: boolean): Promise<void> {
     if (typeof human !== 'boolean') throw new Error('Invalid browser control choice')
     const tab = this.tab(owner, lease)
-    if (!human) { this.guests.closeLocalDevTools(owner, lease); this.revokeShare(tab) }
+    if (!human) {
+      this.guests.closeLocalDevTools(owner, lease)
+      this.guests.closeWebsitePopups(owner, lease)
+      this.revokeShare(tab)
+    }
     if (tab.control.humanControl !== human) {
       tab.recordingDocument = recordingDocumentId()
       delete tab.recordingInput

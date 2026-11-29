@@ -572,7 +572,24 @@ async function main(): Promise<void> {
         parent.removeListener('closed', cancel)
         app.removeListener('before-quit', cancel)
       }
-    })
+    }, process.platform === 'win32' ? {
+      canAct: (owner, lease): boolean => {
+        const window = mainWindow
+        if (window === undefined || window.isDestroyed() || window.webContents !== owner || !window.isVisible()
+          || window.isMinimized() || isQuitting() || isMandatory()) return false
+        try { browserPreview.assertPageSettingsControl(owner, lease); return true }
+        catch (_error: unknown) { return false }
+      },
+      popupTitle: origin => formatDesktopMessage(currentDesktopLocale().messages.browserSignInPopup, { origin }),
+      downloadFailed: (owner) => {
+        const window = mainWindow
+        if (window === undefined || window.isDestroyed() || window.webContents !== owner || !window.isVisible() || isQuitting()) return
+        const { messages } = currentDesktopLocale()
+        void ordinaryMessageBox({ type: 'error', title: messages.browserDownloadFailedTitle,
+          message: messages.browserDownloadFailed, buttons: [messages.updateAcknowledge], cancelId: 0 })
+          .catch((_error: unknown) => { /* The app can close while the failure dialog opens. */ })
+      },
+    } : undefined)
   const websiteCredentials = new DesktopWebsiteCredentials(join(app.getPath('userData'), 'website-login-vault.json'),
     electronWebsiteCredentialProtector(safeStorage))
   const websiteLogin = new DesktopWebsiteLogin(websiteCredentials)
@@ -645,8 +662,11 @@ async function main(): Promise<void> {
     currentHost: () => backend.host === undefined ? undefined : websiteHost,
     window: () => mainWindow, applicationUrl, profiles: websiteProfiles, guests: browserGuests,
   })
+  const detachWebsitePopups = websiteAuthority.subscribe(() => { browserGuests.recheckWebsitePopups() })
+  app.once('will-quit', detachWebsitePopups)
   websiteProfiles.subscribe(() => {
     websiteAuthority.profilesChanged()
+    browserGuests.recheckWebsitePopups()
     if (websiteHost !== undefined && backend.host !== undefined) {
       void websiteAuthority.synchronize(websiteHost).catch((error: unknown) => { console.error('Website pairing synchronization failed', error) })
     }
@@ -1816,6 +1836,7 @@ async function main(): Promise<void> {
         .catch((_error: unknown) => { /* Native privacy changes retain failed drainage. */ })
     }
     const revokePreviewOwner = (): void => {
+      browserGuests.recheckWebsitePopups()
       browserPreview.revokeRemoteShare(window.webContents)
       void devicePreviews.revokeOwner(window.webContents)
         .catch((error: unknown) => { console.error('Device preview visibility revocation could not settle', error) })

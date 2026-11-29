@@ -27,13 +27,14 @@ function fixture(profiles: readonly DesktopWebsiteProfile[] = [], allowsProject?
   const setZoom = vi.fn((_owner: WebContents, _lease: DesktopBrowserLeaseId, factor: unknown) => Number(factor))
   const openLocalDevTools = vi.fn()
   const closeLocalDevTools = vi.fn()
+  const closeWebsitePopups = vi.fn()
   const preview = new DesktopBrowserPreview({ inspectBrowser, onInvalidated: () => () => {},
-    command: async () => {}, setZoom, openLocalDevTools, closeLocalDevTools,
+    command: async () => {}, setZoom, openLocalDevTools, closeLocalDevTools, closeWebsitePopups,
     allowsBrowserAddress: url => url.startsWith('https://example.test/') }, () => owner, async () => profiles, allowsProject)
   const request = (sessionId: string, operation: object, requestId = randomUUID(), projectId?: BrowserProjectId) =>
     preview.request({ type: 'browser-preview', requestId, sessionId, operation, projectId })
   return { owner, guest, preview, lease, request, inspectBrowser, published, setZoom, openLocalDevTools, closeLocalDevTools,
-    resize, jpeg }
+    closeWebsitePopups, resize, jpeg }
 }
 
 it('blocks all native agent operations for the disabled project before accessing the page', async () => {
@@ -152,6 +153,7 @@ it('requires local human control for zoom and DevTools and closes DevTools on re
   expect(f.openLocalDevTools).toHaveBeenCalledWith(f.owner, f.lease)
   await f.preview.control(f.owner, f.lease, false)
   expect(f.closeLocalDevTools).toHaveBeenCalledWith(f.owner, f.lease)
+  expect(f.closeWebsitePopups).toHaveBeenCalledWith(f.owner, f.lease)
 })
 
 it('fences recording and remote frames when control changes or the window is hidden', async () => {
