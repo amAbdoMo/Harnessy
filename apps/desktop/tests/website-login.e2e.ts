@@ -985,20 +985,27 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
       })
       let app: ElectronApplication | undefined
       let failure: unknown
-      const openBrowser = async (page: Page, name: string): Promise<void> => {
-        const start = page.getByRole('button', { name: `New session in ${name}`, exact: true })
-        await page.getByRole('treeitem').filter({ has: start }).last().hover()
+      const workspaceRow = (page: Page, name: string) => page.locator('[data-row-key^="workspace:"]')
+        .filter({ has: page.getByText(name, { exact: true }) })
+      const openBrowser = async (page: Page): Promise<void> => {
+        const expand = page.locator('[data-sidebar-right-expand]')
+        if (await expand.isVisible()) await expand.click()
+        const guide = page.locator('[data-sidebar-right-guide-entry="browser"]')
+        if (!await guide.isVisible()) await page.locator('[data-rightbar-col]').getByRole('button', { name: 'New tab', exact: true }).click()
+        await guide.click()
+      }
+      const startChat = async (page: Page, name: string): Promise<string> => {
+        const row = workspaceRow(page, name)
+        await row.hover()
+        const start = row.getByRole('button', { name: `New session in ${name}`, exact: true })
         await start.click()
         const composer = page.locator('[data-composer-input][contenteditable="true"]').last()
         await composer.waitFor({ timeout: 120_000 })
         await composer.fill(`Create a chat in ${name} for the browser start page. Reply without tools.`)
         await composer.press('Enter')
         await page.locator('[data-chat-turn]').getByText('Website acceptance', { exact: true }).last().waitFor({ timeout: 60_000 })
-        const expand = page.locator('[data-sidebar-right-expand]')
-        if (await expand.isVisible()) await expand.click()
-        const guide = page.locator('[data-sidebar-right-guide-entry="browser"]')
-        if (!await guide.isVisible()) await page.locator('[data-rightbar-col]').getByRole('button', { name: 'New tab', exact: true }).click()
-        await guide.click()
+        const selected = page.locator('[data-row-key^="session:"][aria-selected="true"]')
+        return (await selected.getAttribute('data-row-key'))!
       }
       const verifyPage = async (page: Page, url: string, title: string): Promise<void> => {
         const guest = await activeBrowserGuest(page)
@@ -1013,7 +1020,7 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(16)
         return (await image.getAttribute('src')) ?? ''
       }
-      const address = (page: Page) => page.locator('[data-rightbar-col] input[aria-label="Enter an HTTP(S) address"]')
+      const address = (page: Page) => page.locator('[data-rightbar-col] input[aria-label="Enter an HTTP(S) address"]:visible')
       try {
         const modelUrl = await listen(model.server)
         await new DesktopProjectManager(resolveDesktopPaths(env.DSH_HOME, env.DSH_DESKTOP_PROFILE_DIR), { dsh: project }).applyRelease()
@@ -1035,9 +1042,10 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
             }
           }, path)
           await page.getByRole('button', { name: 'Add workspace', exact: true }).click()
-          await page.getByRole('button', { name: `New session in ${project.name}`, exact: true }).waitFor({ state: 'attached' })
+          await workspaceRow(page, project.name).waitFor()
         }
-        await openBrowser(page, projects[0].name)
+        const alphaChat = await startChat(page, projects[0].name)
+        await openBrowser(page)
         const origin = await listen(website)
         const url = origin + '/'
         await page.getByRole('region', { name: 'Local servers', exact: true })
@@ -1047,7 +1055,8 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         const suggestions = page.getByRole('listbox', { name: 'Recent pages', exact: true })
         const alphaIcon = await iconFor(suggestions.getByRole('option', { name: url, exact: true }))
         await address(page).press('Escape')
-        await openBrowser(page, projects[1].name)
+        const bravoChat = await startChat(page, projects[1].name)
+        await openBrowser(page)
         await address(page).focus()
         expect(await suggestions.getByRole('option', { name: url, exact: true }).count()).toBe(0)
         const bravoUrl = origin + projects[1].page
@@ -1066,7 +1075,12 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         app = await launchBrowserAcceptanceDesktop(env)
         const reopened = await englishBrowserAcceptancePage(app)
         for (const [index, project] of projects.entries()) {
-          await openBrowser(reopened, project.name)
+          const row = workspaceRow(reopened, project.name)
+          if (await row.getAttribute('aria-expanded') !== 'true') await row.click()
+          const chat = reopened.locator(`[data-row-key="${index === 0 ? alphaChat : bravoChat}"]`)
+          await chat.click()
+          await expect.poll(() => chat.getAttribute('aria-selected')).toBe('true')
+          await openBrowser(reopened)
           const recent = reopened.getByRole('region', { name: 'Recently used', exact: true })
           const destination = origin + project.page
           const entry = recent.getByRole('button', { name: `${project.title} ${destination}`, exact: true })
