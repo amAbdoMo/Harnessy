@@ -34,6 +34,7 @@ import { BrowserPageActions, type BrowserPageCommand } from './BrowserPageAction
 import { BrowserResponsiveBody } from './BrowserResponsiveBody.tsx'
 import { BrowserViewportControls, BrowserViewportHandles } from './BrowserViewportControls.tsx'
 import { BrowserCaptureBar, BrowserShareBar } from './BrowserCaptureBar.tsx'
+import { BrowserCamera, BrowserCaptureNotice, useBrowserCaptureNotice } from './BrowserCamera.tsx'
 import { canRecordBrowser, useBrowserRecording } from './useBrowserRecording.ts'
 import { readBrowserRecordingSettings } from './BrowserRecordingSettings.tsx'
 import { useBrowserShare } from './useBrowserShare.ts'
@@ -125,6 +126,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
   const [viewportControlsOpen, setViewportControlsOpen] = useState(false)
   const findInput = useRef<HTMLInputElement>(null)
   const actionsTrigger = useRef<HTMLButtonElement>(null)
+  const cameraStarted = useRef(false)
   const annotationTrigger = useRef<HTMLButtonElement>(null)
   const previousFeedbackOpen = useRef(false)
   useLayoutEffect(() => {
@@ -197,6 +199,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
     ? { factor: frame.zoomFactor, set: (factor: number) => props.setZoom(tab.id, factor) } : undefined
   const recordingPageKey = frame.recordingSupported === true && !frame.loading ? visiblePageKey : undefined
   const recording = useBrowserRecording(recordingPageKey)
+  const camera = useBrowserCaptureNotice(props.captureFiles)
   const share = useBrowserShare(frame.phoneShareSupported === true || frame.remoteShareSupported === true ? visiblePageKey : undefined)
   const recordingBusy = recording.state?.phase === 'starting' || recording.state?.phase === 'recording' || recording.state?.phase === 'finishing'
   const sharingBusy = share.state?.phase === 'sharing' || share.state?.phase === 'starting'
@@ -218,6 +221,26 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
     id: 'clear-cache', label: t('page.data.cache'), run: () => props.clearData(tab.id, 'cache'), success: 'page.data.cacheCleared',
   })
   const poppedOut = frame.popoutOpen === true
+  const canStartRecording = findAvailable && target !== undefined && frame.recordingSupported === true
+    && !recordingBusy && !sharingBusy && !poppedOut && !camera.saving && recording.state?.phase !== 'ready' && canRecordBrowser()
+  const startRecording = (fromCamera: boolean): void => {
+    if (!canStartRecording || target === undefined) return
+    cameraStarted.current = fromCamera
+    const { frameRate, clicks, keys } = readBrowserRecordingSettings()
+    const files = props.captureFiles
+    recording.start(
+      documentId => props.captureRecordingFrame(tab.id, target.url, documentId, { clicks, keys }),
+      Number(frameRate), t('recording.settings.maskedKey'),
+      fromCamera && files !== undefined ? (video) => {
+        void camera.save(async () => files.saveRecording(new Uint8Array(await video.arrayBuffer()))).then((savedCapture) => {
+          if (savedCapture) recording.saved(video)
+        })
+      } : undefined,
+    )
+  }
+  const cameraRecording = cameraStarted.current && recording.state?.phase === 'recording'
+  const showCamera = props.captureFiles !== undefined && profileId === undefined && !privateBrowsing
+  const canSaveScreenshot = findAvailable && target !== undefined && !recordingBusy && !sharingBusy && !poppedOut && !camera.saving
   if (poppedOut || (findAvailable && frame.popoutOpen === false && !recordingBusy && !sharingBusy)) {
     commands.push({ id: 'popout', label: t(poppedOut ? 'page.popout.dock' : 'page.popout.open'),
       run: () => props.setPopout(tab.id, !poppedOut) })
@@ -225,17 +248,7 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
   if (findAvailable && frame.devToolsAvailable === true) {
     commands.push({ id: 'devtools', label: t('page.devTools'), run: () => props.openDevTools(tab.id) })
   }
-  if (findAvailable && target !== undefined && frame.recordingSupported === true && !recordingBusy && !sharingBusy && !poppedOut
-    && recording.state?.phase !== 'ready' && canRecordBrowser()) {
-    commands.push({ id: 'recording', label: t('recording.start'),
-      run: () => {
-        const { frameRate, clicks, keys } = readBrowserRecordingSettings()
-        recording.start(
-          documentId => props.captureRecordingFrame(tab.id, target.url, documentId, { clicks, keys }),
-          Number(frameRate), t('recording.settings.maskedKey'),
-        )
-      } })
-  }
+  if (canStartRecording) commands.push({ id: 'recording', label: t('recording.start'), run: () => { startRecording(false) } })
   if (findAvailable && !sharingBusy && !recordingBusy && !poppedOut) {
     if (frame.phoneShareSupported === true) commands.push({ id: 'phone-share', label: t('share.phoneStart'),
       run: () => share.start(() => props.beginRemoteShare(tab.id, 'phone'), 'phone') })
@@ -327,6 +340,12 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
             type="button" className={css.tool} ref={annotationTrigger}
             aria-label={t('annotation.title')} title={t('annotation.title')} aria-pressed={feedbackOpen}
             onClick={() => { setFeedbackOpen(true) }}><BrowserAnnotationIcon tool="select" /></button>}
+          {showCamera && <BrowserCamera recording={cameraRecording} canRecord={canStartRecording}
+            disabled={!cameraRecording && !canSaveScreenshot} t={t}
+            save={() => {
+              if (canSaveScreenshot && target !== undefined) void camera.save(() => props.saveScreenshot(tab.id, target.url))
+            }}
+            start={() => { startRecording(true) }} stop={recording.stop} />}
           {profileId !== undefined && profiles !== undefined && <details className={css.accountMenu}>
             <summary className={css.tool} aria-label={t('profiles.manage')} title={t('profiles.manage')}><IconSettingsOutlineRegular /></summary>
             <div className={css.accountPopover}><BrowserProfileBar profileId={profileId} profiles={profiles}
@@ -349,7 +368,9 @@ function BrowserOrdinaryBody(props: BrowserOrdinaryBodyProps): ReactNode {
         {sizing !== undefined && <BrowserViewportControls {...sizing} />}
         {findOpen && <BrowserFindBar tabId={tab.id} input={findInput} findInPage={findInPage}
           result={frame.findResult} onClose={closeFind} t={t} />}
-        {recordingPageKey !== undefined && recording.state !== undefined && <BrowserCaptureBar recording={recording} t={t} />}
+        {recordingPageKey !== undefined && recording.state !== undefined &&
+          <BrowserCaptureBar recording={recording} saving={camera.saving} t={t} />}
+        <BrowserCaptureNotice capture={camera} t={t} />
         {visiblePageKey !== undefined && share.state !== undefined && <BrowserShareBar share={share} t={t} />}
         {profileId !== undefined && profiles === undefined && <p className={css.profileNotice}>{t('profiles.desktopOnly')}</p>}
         {sandboxed === false && <div className={css.sandboxWarning} role="status">{t('sandbox.warning')}</div>}

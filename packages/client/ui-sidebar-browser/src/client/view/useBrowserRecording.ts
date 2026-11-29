@@ -72,9 +72,10 @@ export function canRecordBrowser(): boolean {
  */
 export function useBrowserRecording(pageKey: string | undefined): {
   readonly state: RecordingState | undefined
-  readonly start: (capture: CaptureFrame, framesPerSecond?: number, maskedKey?: string) => void
+  readonly start: (capture: CaptureFrame, framesPerSecond?: number, maskedKey?: string, finished?: (video: Blob) => void) => void
   readonly stop: () => void
   readonly discard: () => void
+  readonly saved: (video: Blob) => void
 } {
   const [state, setState] = useState<RecordingState>()
   const current = useRef<Attempt>()
@@ -99,7 +100,7 @@ export function useBrowserRecording(pageKey: string | undefined): {
     clearTimeout(attempt.endTimer)
     if (attempt.recorder.state !== 'inactive') attempt.recorder.stop()
   }
-  const start = (capture: CaptureFrame, framesPerSecond = DEFAULT_FRAME_RATE, maskedKey = '•'): void => {
+  const start = (capture: CaptureFrame, framesPerSecond = DEFAULT_FRAME_RATE, maskedKey = '•', finished?: (video: Blob) => void): void => {
     if (pageKey === undefined || current.current !== undefined || document.hidden || !canRecordBrowser()) return
     const attempt: Attempt = {}
     current.current = attempt
@@ -142,7 +143,11 @@ export function useBrowserRecording(pageKey: string | undefined): {
               if (current.current !== attempt) return
               abandon()
               if (chunks.length === 0) setState({ phase: 'failed' })
-              else setState({ phase: 'ready', video: new Blob(chunks, { type: recorder.mimeType }) })
+              else {
+                const video = new Blob(chunks, { type: recorder.mimeType })
+                setState({ phase: 'ready', video })
+                finished?.(video)
+              }
             }
             recorder.onstart = () => { if (current.current === attempt && recorder.state === 'recording') setState({ phase: 'recording' }) }
             recorder.start(1000)
@@ -158,5 +163,6 @@ export function useBrowserRecording(pageKey: string | undefined): {
     attempt.endTimer = setTimeout(stop, MAX_DURATION_MS)
     void sample()
   }
-  return { state, start, stop, discard }
+  const saved = (video: Blob): void => { setState(value => value?.phase === 'ready' && value.video === video ? undefined : value) }
+  return { state, start, stop, discard, saved }
 }

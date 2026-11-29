@@ -289,6 +289,10 @@ export interface DesktopBrowserBridge {
   onPopoutChanged?(lease: DesktopBrowserLeaseId, listener: (open: boolean) => void): () => void
   /** Capture the exact mounted native page for human annotations. */
   capture?(lease: DesktopBrowserLeaseId): Promise<BrowserAnnotationCapture>
+  /** @param lease - exact human-controlled ordinary tab. @param url - its expected page. @returns its saved PNG. */
+  saveScreenshot?(lease: DesktopBrowserLeaseId, url: string): Promise<BrowserCaptureFile>
+  /** Windows file and clipboard operations for finished browser captures. */
+  readonly captureFiles?: DesktopBrowserCaptureFiles
   /** Capture one bounded JPEG from the human-controlled ordinary page, fenced by its native navigation and control. */
   captureRecordingFrame?(lease: DesktopBrowserLeaseId, url: string, documentId?: BrowserRecordingDocumentId,
     indicators?: BrowserRecordingIndicators): Promise<BrowserRecordingFrame>
@@ -350,6 +354,26 @@ export interface BrowserAnnotationCapture {
 
 /** One attached recording document and human control generation. */
 export type BrowserRecordingDocumentId = Branded<'BrowserRecordingDocumentId'>
+
+/** Local receipt for a file created by the application. */
+export type BrowserCaptureFileId = Branded<'BrowserCaptureFileId'>
+
+/** A saved PNG or WebM. The path stays in the native process. */
+export interface BrowserCaptureFile {
+  readonly id: BrowserCaptureFileId
+  readonly kind: 'screenshot' | 'recording'
+}
+
+/** Native actions available for a saved browser capture. */
+export type BrowserCaptureFileAction = 'copy-image' | 'copy-path' | 'reveal'
+
+/** Windows operations for completed browser recordings and capture files. */
+export interface DesktopBrowserCaptureFiles {
+  /** @param bytes - WebM video within the recording cap. @returns the saved file receipt. */
+  saveRecording(bytes: Uint8Array): Promise<BrowserCaptureFile>
+  /** @param id - exact saved capture. @param action - clipboard or Explorer operation. @returns after dispatch. */
+  act(id: BrowserCaptureFileId, action: BrowserCaptureFileAction): Promise<void>
+}
 
 /** Optional local recording indicators, requested independently of the frame rate. */
 export interface BrowserRecordingIndicators {

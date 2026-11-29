@@ -5,6 +5,7 @@ import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { BrowserAnnotationCapture, BrowserPickedElement, BrowserTabStatus, DesktopWebsiteProfileId, DesktopWebsiteRequestId } from '../../types.ts'
 import type { BrowserRecordingDocumentId, BrowserRecordingFrame, BrowserRecordingIndicators } from '../../types.ts'
 import type { BrowserDataKind, DesktopBrowserDefaults } from '../../types.ts'
+import type { BrowserCaptureFile, DesktopBrowserCaptureFiles } from '../../types.ts'
 import type { BrowserViewportAction } from './defaults.ts'
 import type { WebsiteRequestPageState } from './WebsiteRequestPage.ts'
 import type { BrowserFrameState, BrowserRemoteShareControl } from './BrowserFrame.ts'
@@ -295,6 +296,16 @@ export class BrowserController implements HostObservable<BrowserControllerState>
   }
 
   /**
+   * Save the current native page as PNG.
+   * @param url - expected page address.
+   * @returns the saved file receipt.
+   */
+  saveScreenshot(url: string): Promise<BrowserCaptureFile> {
+    if (this.disposed || this.page.frame.saveScreenshot === undefined) return Promise.reject(new Error('Browser screenshot unavailable'))
+    return this.page.frame.saveScreenshot(url)
+  }
+
+  /**
    * Apply the optional embedding-sandbox control; unsupported providers remain unchanged.
    * @param enabled - whether to enforce the provider's embedding sandbox.
    */
@@ -447,12 +458,16 @@ export interface BrowserTabControllers {
   setAppearance(tabId: TabId, appearance: DesktopBrowserDefaults['appearance']): Promise<void>
   /** @param tabId - owning tab. @param kind - selected data type. @returns after native cleanup. */
   clearData(tabId: TabId, kind: BrowserDataKind): Promise<void>
+  /** @param tabId - owning tab. @param url - expected page address. @returns the saved PNG receipt. */
+  saveScreenshot(tabId: TabId, url: string): Promise<BrowserCaptureFile>
   /** @param tabId - owning tab. @param enabled - provider's optional sandbox control. */
   setSandbox(tabId: TabId, enabled: boolean): void
 }
 
 /** Plain Slot callbacks and framework-bound state sources, not a desktop protocol. */
 export interface BrowserInjected extends BrowserTabControllers {
+  /** Capture file handling, available on Windows Desktop. */
+  readonly captureFiles?: DesktopBrowserCaptureFiles | undefined
   /** @returns reachable local web server addresses when the carrier supports the Windows start page. */
   readonly listLocalServers?: (() => Promise<readonly string[]>) | undefined
   /** Stage annotated browser feedback in this Session composer.
@@ -568,6 +583,7 @@ export function createBrowserControllers(actions: BoundActions<BrowserStore>, cr
     setPopout: (id, open) => controller(id)?.setPopout(open) ?? Promise.reject(new Error('Browser tab unavailable')),
     setAppearance: (id, appearance) => controller(id)?.setAppearance(appearance) ?? Promise.reject(new Error('Browser tab unavailable')),
     clearData: (id, kind) => controller(id)?.clearData(kind) ?? Promise.reject(new Error('Browser tab unavailable')),
+    saveScreenshot: (id, url) => controller(id)?.saveScreenshot(url) ?? Promise.reject(new Error('Browser tab unavailable')),
     setSandbox: (id, enabled) => { controller(id)?.setSandbox(enabled) },
   }
 }

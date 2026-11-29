@@ -3,6 +3,7 @@ import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client
 import type { BrowserAnnotationCapture, BrowserPickedElement, BrowserTabStatus, BrowserViewport, DesktopBrowserBridge, DesktopBrowserLeaseId, DesktopBrowserReservation } from '../../types.ts'
 import type { BrowserRecordingDocumentId, BrowserRecordingFrame, BrowserRecordingIndicators } from '../../types.ts'
 import type { BrowserDataKind, DesktopBrowserDefaults } from '../../types.ts'
+import type { BrowserCaptureFile } from '../../types.ts'
 import type { ElectronWebviewPresentation, WebviewElement } from './ElectronWebviewPresentation.ts'
 import { emptyBrowserFrame, type BrowserFrame, type BrowserFrameState, type BrowserLoadError, type BrowserRemoteShareControl } from '../browser/BrowserFrame.ts'
 import type { BrowserPageOptions } from '../browser/BrowserPage.ts'
@@ -185,6 +186,12 @@ export class ElectronWebViewImpl implements BrowserFrame {
   clearData = async (kind: BrowserDataKind): Promise<void> => {
     if (this.bridge.clearData === undefined) throw new Error('Browser cleanup is unavailable')
     await this.bridge.clearData(this.currentLease(), kind)
+  }
+
+  /** @param url - expected page address. @returns the local PNG receipt. */
+  saveScreenshot = async (url: string): Promise<BrowserCaptureFile> => {
+    if (this.bridge.saveScreenshot === undefined || this.privateBrowsing) throw new Error('Browser screenshot saving is unavailable')
+    return this.bridge.saveScreenshot(this.currentLease(), url)
   }
 
   /** @returns After native inspector dispatch. */

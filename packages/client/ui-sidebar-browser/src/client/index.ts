@@ -248,6 +248,7 @@ export function apply(ctx: Context): void {
               openTabs.getSnapshot().some(tab => tab.sessionId === sessionId && tab.tabId === tabId), () => websiteProfiles.getSnapshot()),
             profiles: profileCommands,
             listLocalServers: desktop?.listLocalServers,
+            captureFiles: desktop?.captureFiles,
             addFeedback: desktop === undefined ? undefined : (file, text) => {
               const actx = scope.sessions.scope(sessionId)
               const conversation = actx?.get('conversation')

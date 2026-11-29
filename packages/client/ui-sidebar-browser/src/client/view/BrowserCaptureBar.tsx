@@ -17,18 +17,19 @@ function download(video: Blob): void {
 }
 
 /** @param props - current recording and localized controls. @returns Status and local file actions. */
-export function BrowserCaptureBar({ recording, t }: PropsLocale<'sidebarBrowser'> & {
+export function BrowserCaptureBar({ recording, saving = false, t }: PropsLocale<'sidebarBrowser'> & {
   readonly recording: ReturnType<typeof useBrowserRecording>
+  readonly saving?: boolean
 }): ReactNode {
   const { state, stop, discard } = recording
   if (state === undefined) return null
   return <div className={css.captureBar}>
-    <p className={css.captureStatus} role="status">{t(`recording.${state.phase}`)}</p>
+    <p className={css.captureStatus} role="status">{t(saving && state.phase === 'ready' ? 'capture.saving' : `recording.${state.phase}`)}</p>
     {state.phase === 'starting' && <Button variant="outline" size="sm" onClick={discard}>{t('cancel')}</Button>}
     {state.phase === 'recording' && <Button variant="outline" size="sm" onClick={stop}>{t('recording.stop')}</Button>}
     {state.phase === 'ready' && <>
-      <Button variant="primary" size="sm" onClick={() => { download(state.video) }}>{t('recording.save')}</Button>
-      <Button variant="outline" size="sm" onClick={discard}>{t('recording.discard')}</Button>
+      <Button variant="primary" size="sm" disabled={saving} onClick={() => { download(state.video) }}>{t('recording.save')}</Button>
+      <Button variant="outline" size="sm" disabled={saving} onClick={discard}>{t('recording.discard')}</Button>
     </>}
   </div>
 }

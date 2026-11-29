@@ -2,7 +2,7 @@
 import { ipcRenderer } from 'electron'
 import type {
   DesktopBrowserBridge, DesktopBrowserLeaseId, DesktopWebsiteProfilesBridge, DesktopWebsiteRequestsBridge, DesktopWebsiteHostSnapshot,
-  DesktopWebsiteProfileId, DesktopBrowserDefaults, BrowserDataKind,
+  DesktopWebsiteProfileId, DesktopBrowserDefaults, BrowserDataKind, BrowserCaptureFile, DesktopBrowserCaptureFiles,
 } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import { DESKTOP_IPC } from './ipc.ts'
 
@@ -81,6 +81,12 @@ export function createDesktopBrowserBridge(): DesktopBrowserBridge {
     openDevTools: lease => ipcRenderer.invoke(DESKTOP_IPC.browserOpenDevTools, lease) as Promise<void>,
     ...(process.platform === 'win32' ? {
       listLocalServers: () => ipcRenderer.invoke(DESKTOP_IPC.browserListLocalServers) as Promise<readonly string[]>,
+      saveScreenshot: (lease: DesktopBrowserLeaseId, url: string) =>
+        ipcRenderer.invoke(DESKTOP_IPC.browserSaveScreenshot, lease, url) as Promise<BrowserCaptureFile>,
+      captureFiles: {
+        saveRecording: bytes => ipcRenderer.invoke(DESKTOP_IPC.browserSaveRecording, bytes) as Promise<BrowserCaptureFile>,
+        act: (id, action) => ipcRenderer.invoke(DESKTOP_IPC.browserCaptureFileAction, id, action) as Promise<void>,
+      } satisfies DesktopBrowserCaptureFiles,
       setAppearance: (lease: DesktopBrowserLeaseId, appearance: DesktopBrowserDefaults['appearance']) =>
         ipcRenderer.invoke(DESKTOP_IPC.browserSetAppearance, lease, appearance) as Promise<void>,
       clearData: (lease: DesktopBrowserLeaseId, kind: BrowserDataKind) =>

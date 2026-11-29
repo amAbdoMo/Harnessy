@@ -71,6 +71,7 @@ import { DesktopBrowserPreview } from './browser-preview.ts'
 import { BrowserProjectAccess, browserProjectId } from './browser-project-access.ts'
 import type { DesktopBrowserLeaseId } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import { captureBrowserAnnotation, pickBrowserElement } from './browser-annotation.ts'
+import { DesktopBrowserCaptureFiles } from './browser-capture-files.ts'
 import { DesktopDevicePreviews } from './device-preview.ts'
 import { parseDevicePreviewAcknowledgement, parseDevicePreviewBinding, parseDevicePreviewId, parseDevicePreviewProjectId, parseDevicePreviewUnbinding } from './device-preview-protocol.ts'
 import { DesktopWebsiteAuthority } from './website-authority.ts'
@@ -1164,6 +1165,29 @@ async function main(): Promise<void> {
     assertProductSender(event)
     return captureBrowserAnnotation(browserPreview.guest(event.sender, lease))
   })
+  if (process.platform === 'win32') {
+    const captureFiles = new DesktopBrowserCaptureFiles()
+    ipcMain.handle(DESKTOP_IPC.browserSaveScreenshot, async (event, lease: DesktopBrowserLeaseId, expectedUrl: unknown) => {
+      assertProductSender(event)
+      const owner = event.sender
+      const guest = browserGuests.inspectBrowser(owner, lease)
+      const eligible = (): boolean => guest !== undefined && browserGuests.inspectBrowser(owner, lease) === guest
+        && guest.getURL() === expectedUrl && browserGuests.allowsBrowserAddress(guest.getURL()) && !guest.isLoadingMainFrame()
+        && mainWindow?.isVisible() === true && !mainWindow.isMinimized() && browserPreview.status(owner, lease).humanControl
+      if (guest === undefined || !eligible()) throw new Error('Browser screenshot requires a visible page under human control')
+      const capture = await captureBrowserAnnotation(guest)
+      if (!eligible()) throw new Error('Browser page changed during screenshot capture')
+      return captureFiles.saveScreenshot(owner, Buffer.from(capture.png, 'base64'))
+    })
+    ipcMain.handle(DESKTOP_IPC.browserSaveRecording, (event, bytes: unknown) => {
+      assertProductSender(event)
+      return captureFiles.saveRecording(event.sender, bytes)
+    })
+    ipcMain.handle(DESKTOP_IPC.browserCaptureFileAction, (event, id: unknown, action: unknown) => {
+      assertProductSender(event)
+      return captureFiles.act(event.sender, id, action)
+    })
+  }
   ipcMain.handle(DESKTOP_IPC.browserCaptureRecordingFrame,
     (event, lease: DesktopBrowserLeaseId, url: unknown, documentId: unknown, indicators: unknown) => {
       assertProductSender(event)

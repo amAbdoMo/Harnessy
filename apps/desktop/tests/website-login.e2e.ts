@@ -196,6 +196,31 @@ async function activeBrowserGuest(page: Page): Promise<number> {
   })
 }
 
+async function playBrowserRecording(app: ElectronApplication, id: number, bytes: Buffer): Promise<void> {
+  expect(bytes.subarray(0, 4).toString('hex')).toBe('1a45dfa3')
+  const played = await app.evaluate(({ webContents }, { id, base64 }) => webContents.fromId(id)!.executeJavaScript(`(async () => {
+    const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(${JSON.stringify(base64)}), c => c.charCodeAt(0))], { type: 'video/webm' }))
+    const video = document.createElement('video')
+    video.muted = true
+    video.src = url
+    try {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(new Error('Recording playback timed out')), 6000)
+      try {
+        await Promise.all([video.play(), new Promise((resolve, reject) => {
+          video.addEventListener('ended', resolve, { once: true })
+          video.addEventListener('error', () => reject(new Error('WebM decode failed')), { once: true })
+          controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true })
+        })])
+      } finally { clearTimeout(timer) }
+      return { ended: video.ended, width: video.videoWidth, elapsed: video.currentTime }
+    } finally { video.pause(); URL.revokeObjectURL(url) }
+  })()`, true), { id, base64: bytes.toString('base64') })
+  expect(played).toMatchObject({ ended: true, width: expect.any(Number), elapsed: expect.any(Number) })
+  expect(played.width).toBeGreaterThan(0)
+  expect(played.elapsed).toBeGreaterThan(0.2)
+}
+
 function mcpFixture() {
   const methods: string[] = []
   const server = createServer((request, response) => {
@@ -675,6 +700,117 @@ describe('native dialog source helper', () => {
 })
 
 describe.skipIf(missing.length > 0)(`built Native Website login${missing.length ? ` (missing artifacts: ${missing.join(', ')})` : ''}`, () => {
+  it.skipIf(process.platform !== 'win32')('saves Windows camera screenshots and Shift-click recordings with file actions', { timeout: 180_000, retry: 0 }, async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-browser-camera-'))
+    const env = childEnvironment(root)
+    env.DEEPSEEK_API_KEY = 'fixture-key-not-an-external-credential'
+    const model = websiteModelFixture()
+    const website = createServer((_request, response) => {
+      response.setHeader('content-type', 'text/html; charset=utf-8')
+      response.end('<!doctype html><title>Camera fixture</title><h1>Browser camera test</h1>')
+    })
+    let app: ElectronApplication | undefined
+    let failure: unknown
+    try {
+      const url = `${await listen(website)}/`
+      const modelUrl = await listen(model.server)
+      await new DesktopProjectManager(resolveDesktopPaths(env.DSH_HOME, env.DSH_DESKTOP_PROFILE_DIR), { dsh: project }).applyRelease()
+      writeFileSync(join(env.DSH_DESKTOP_PROFILE_DIR!, 'cordis.patch.yml'),
+        '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n'
+        + `- id: llm-deepseek\n  disabled: false\n  config:\n    baseURL: ${modelUrl}\n    thinking: disabled\n`
+        + '- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n    reasoningEffort: off\n')
+      const desktopApp = await launchBrowserAcceptanceDesktop(env)
+      app = desktopApp
+      const copiedImage = join(root, 'copied.png')
+      const copiedPath = join(root, 'clipboard-path.txt')
+      const revealed = join(root, 'explorer-path.txt')
+      await desktopApp.evaluate(({ app: nativeApp, clipboard, shell }, paths) => {
+        nativeApp.setPath('downloads', paths.root)
+        const fs = process.getBuiltinModule('node:fs')!
+        clipboard.write = async ([item]) => {
+          if (item?.types.length !== 1 || item.types[0] !== 'image/png') throw new Error('Expected image/png clipboard data')
+          const image = await item.getType('image/png')
+          if (!(image instanceof Blob)) throw new Error('Expected a clipboard image Blob')
+          fs.writeFileSync(paths.copiedImage, Buffer.from(await image.arrayBuffer()))
+        }
+        clipboard.writeText = async (path) => { fs.writeFileSync(paths.copiedPath, path) }
+        shell.showItemInFolder = (path) => { fs.writeFileSync(paths.revealed, path) }
+      }, { root, copiedImage, copiedPath, revealed })
+      const page = await englishBrowserAcceptancePage(desktopApp)
+      const composer = page.locator('[data-composer-input][contenteditable="true"]').last()
+      await composer.waitFor({ timeout: 120_000 })
+      await composer.fill('Create a chat for the browser camera test. Reply without tools.')
+      await composer.press('Enter')
+      await page.locator('[data-chat-turn]').getByText('Website acceptance', { exact: true }).last().waitFor({ timeout: 60_000 })
+      await page.locator('[data-sidebar-right-expand]').click()
+      await page.locator('[data-sidebar-right-guide-entry="browser"]').click()
+      const browser = page.locator('[data-rightbar-col]')
+      const address = browser.locator('form input')
+      await address.fill(url)
+      await address.press('Enter')
+      const guest = await activeBrowserGuest(page)
+      await expect.poll(() => desktopApp.evaluate(({ webContents }, id) => webContents.fromId(id)!.getTitle(), guest)).toBe('Camera fixture')
+      const camera = browser.getByRole('button', { name: 'Save screenshot', exact: true })
+      const directory = join(root, 'Harnessy Browser')
+      const savedFile = async (suffix: string): Promise<string> => {
+        const matches = (await readdir(directory)).filter(name => name.endsWith(suffix))
+        expect(matches).toHaveLength(1)
+        return join(directory, matches[0]!)
+      }
+      const verifyFileActions = async (path: string): Promise<void> => {
+        await page.getByRole('button', { name: 'Copy path', exact: true }).click()
+        await page.getByText('Path copied.', { exact: true }).waitFor()
+        await expect.poll(() => readFile(copiedPath, 'utf8')).toBe(path)
+        await page.getByRole('button', { name: 'Show in Explorer', exact: true }).click()
+        await expect.poll(() => readFile(revealed, 'utf8')).toBe(path)
+      }
+
+      await camera.click()
+      await page.getByText('Screenshot saved.', { exact: true }).waitFor()
+      const png = await savedFile('.png')
+      const image = await readFile(png)
+      expect(image.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+      expect(image.readUInt32BE(16)).toBeGreaterThan(0)
+      expect(image.readUInt32BE(20)).toBeGreaterThan(0)
+      const copyImage = page.getByRole('button', { name: 'Copy image', exact: true })
+      await copyImage.click()
+      await page.getByText('Image copied.', { exact: true }).waitFor()
+      expect(await readFile(copiedImage)).toEqual(image)
+      await verifyFileActions(png)
+
+      await camera.click({ modifiers: ['Shift'] })
+      const stop = browser.getByRole('button', { name: 'Stop and save recording', exact: true })
+      await stop.waitFor()
+      await desktopApp.evaluate(({ webContents }, id) => webContents.fromId(id)!.executeJavaScript(`new Promise(resolve => {
+        let steps = 0
+        const timer = setInterval(() => {
+          document.body.style.backgroundColor = steps % 2 === 0 ? '#dff' : '#fdf'
+          if (++steps === 6) { clearInterval(timer); resolve() }
+        }, 165)
+      })`), guest)
+      await stop.click()
+      await page.getByText('Recording saved.', { exact: true }).waitFor()
+      expect(await copyImage.count()).toBe(0)
+      const video = await savedFile('.webm')
+      await playBrowserRecording(desktopApp, guest, await readFile(video))
+      await verifyFileActions(video)
+      expect(model.errors).toEqual([])
+    } catch (error) { failure = error; throw error }
+    finally {
+      model.dispose()
+      const cleanupErrors: unknown[] = []
+      if (app !== undefined) { try { await stopDesktop(app, env) } catch (error) { cleanupErrors.push(error) } }
+      for (const server of [website, model.server]) {
+        if (server.listening) { try { await closeServer(server) } catch (error) { cleanupErrors.push(error) } }
+      }
+      if (failure === undefined && cleanupErrors.length === 0) await removeOwned(root)
+      else cleanupErrors.push(new Error(`Native browser camera acceptance retained diagnostics: ${root}`))
+      if (cleanupErrors.length > 0) {
+        throw new AggregateError([...(failure === undefined ? [] : [failure]), ...cleanupErrors], 'Native browser camera acceptance failed')
+      }
+    }
+  })
+
   it.skipIf(process.platform !== 'win32')('discovers a Windows dev server and keeps recent pages after restart', { timeout: 240_000, retry: 0 }, async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-browser-start-'))
     const env = childEnvironment(root)
@@ -2238,29 +2374,7 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         }, { path: savedVideo, result: downloadResult })
         await save.click()
         await expect.poll(() => readFile(downloadResult, 'utf8').catch(() => '')).toBe('completed')
-        const videoBytes = await readFile(savedVideo)
-        expect(videoBytes.subarray(0, 4).toString('hex')).toBe('1a45dfa3')
-        const played = await app.evaluate(({ webContents }, { id, base64 }) => webContents.fromId(id)!.executeJavaScript(`(async () => {
-          const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(${JSON.stringify(base64)}), c => c.charCodeAt(0))], { type: 'video/webm' }))
-          const video = document.createElement('video')
-          video.muted = true
-          video.src = url
-          try {
-            const controller = new AbortController()
-            const timer = setTimeout(() => controller.abort(new Error('Recording playback timed out')), 6000)
-            try {
-              await Promise.all([video.play(), new Promise((resolve, reject) => {
-                video.addEventListener('ended', resolve, { once: true })
-                video.addEventListener('error', () => reject(new Error('WebM decode failed')), { once: true })
-                controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true })
-              })])
-            } finally { clearTimeout(timer) }
-            return { ended: video.ended, width: video.videoWidth, elapsed: video.currentTime }
-          } finally { video.pause(); URL.revokeObjectURL(url) }
-        })()`, true), { id: nativeId, base64: videoBytes.toString('base64') })
-        expect(played).toMatchObject({ ended: true, width: expect.any(Number), elapsed: expect.any(Number) })
-        expect(played.width).toBeGreaterThan(0)
-        expect(played.elapsed).toBeGreaterThan(0.2)
+        await playBrowserRecording(app, nativeId, await readFile(savedVideo))
         await browser.getByRole('button', { name: 'Discard', exact: true }).click()
       }
       await browser.getByRole('button', { name: 'Annotate page', exact: true }).click()

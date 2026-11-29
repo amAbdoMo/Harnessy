@@ -4,6 +4,7 @@ import type { BrowserTarget } from './url.ts'
 import type { BrowserViewport, BrowserAnnotationCapture, BrowserPickedElement, BrowserTabStatus } from '../../types.ts'
 import type { BrowserRecordingDocumentId, BrowserRecordingFrame, BrowserRecordingIndicators } from '../../types.ts'
 import type { BrowserDataKind, DesktopBrowserDefaults } from '../../types.ts'
+import type { BrowserCaptureFile } from '../../types.ts'
 import type { BrowserViewportAction, BrowserViewportLayout } from './defaults.ts'
 
 /** A loading failure, optionally carrying the underlying browser's diagnostic. */
@@ -84,6 +85,8 @@ export interface BrowserFrame extends HostObservable<BrowserFrameState> {
   /** Reload a committed page while bypassing Chromium's HTTP cache. */
   readonly hardReload?: () => void
   readonly capture?: () => Promise<BrowserAnnotationCapture>
+  /** @param url - expected page address. @returns the local PNG receipt. */
+  readonly saveScreenshot?: (url: string) => Promise<BrowserCaptureFile>
   readonly captureRecordingFrame?: (url: string, documentId?: BrowserRecordingDocumentId,
     indicators?: BrowserRecordingIndicators) => Promise<BrowserRecordingFrame>
   /** @param audience - native Android app or private Web viewer. @returns The share, or null when pairing or setup is needed. */

@@ -76,6 +76,8 @@ With **Take control** active, choose **Zoom** from **Page actions** to change th
 
 Open **Settings → Browser → Recording settings** to choose 8, 15, 24, or 30 frames per second and turn on mouse click rings or key press badges. Recording uses the selected rate as a target. The badges show named navigation keys and a generic marker for typing. Changes save locally and apply to the next recording.
 
+In an ordinary Windows tab you control, click the camera to save a PNG. Shift-click the camera to start recording, then click it again to stop and save a WebM. Both go to **Downloads → Harnessy Browser**. The save notification offers **Copy path** and **Show in Explorer** for either file and **Copy image** for screenshots.
+
 Open **Saved website profiles → New saved profile** and enter a name to make a reusable personal profile. Its website data and sign-ins are shared by tabs opened with that profile and carry over after Desktop restarts. Enter a starting page or leave the address blank. Personal profiles are for manual browsing. To link a website to MCP, enter its address and choose an enabled, connected server. The dropdown uses the server list from **Settings → MCP Servers**. **Retry** reloads that list while keeping the draft. A bare host name uses HTTPS. Saved starting addresses exclude credentials, queries and fragments.
 
 Open **Saved website profiles → New incognito tab** for a separate in-memory session. Each incognito tab has its own cookies and site data. Closing the tab clears that session. Tab restoration and closed-tab history exclude its addresses and page titles. Incognito tabs are for manual browsing.
