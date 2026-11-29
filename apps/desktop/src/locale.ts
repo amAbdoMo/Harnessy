@@ -194,6 +194,8 @@ export const en = {
   websiteImportTitle: 'Import {browser} sign-in',
   websiteImportMessage: 'Copy {browser} sign-in cookies for {website}?',
   websiteImportDetail: 'Harnessy copies cookies for this website into the new profile. Agent access starts disabled. Choose a browser profile you own.',
+  websiteWizardImportMessage: 'Import {website} from {browser} ({source}) into “{target}”?',
+  websiteWizardImportExisting: 'Harnessy copies cookies for this website, replacing matching cookies in the saved profile. Its open tabs close and agent access is turned off.',
   websiteImportConfirm: 'Import sign-in',
 } as const
 
@@ -394,6 +396,8 @@ export const zh = {
   websiteImportTitle: '导入 {browser} 登录会话',
   websiteImportMessage: '是否复制 {website} 的 {browser} 登录 Cookie？',
   websiteImportDetail: 'Harnessy 会将此网站的 Cookie 复制到新配置。智能体访问默认关闭。请选择您自己的浏览器配置。',
+  websiteWizardImportMessage: '从 {browser}（{source}）将 {website} 的登录会话导入“{target}”？',
+  websiteWizardImportExisting: 'Harnessy 会复制此网站的 Cookie，并替换该已保存配置中相同的 Cookie。此配置的已打开标签页会关闭，智能体访问也会关闭。',
   websiteImportConfirm: '导入登录会话',
 } as const satisfies DesktopMessages
 

@@ -226,6 +226,60 @@ export class DesktopWebsiteProfiles {
     })
   }
 
+  /**
+   * Refresh the sign-in in one saved partition and withdraw its previous account authority.
+   * @param input - existing profile identity.
+   * @param requested - its unchanged landing address, or the first address for a blank personal profile.
+   * @param prepare - native confirmation and source read. Returns an installer with a cookie rollback.
+   * @returns the same saved profile under human control.
+   */
+  async importSignIn(input: unknown, requested: unknown,
+    prepare: (profile: DesktopWebsiteProfile, site: URL) => Promise<() => Promise<() => Promise<void>>>,
+  ): Promise<DesktopWebsiteProfile> {
+    const id = parseWebsiteProfileId(input)
+    await this.load()
+    const profile = this.requireProfile(id)
+    const fields = pairingFields({ ...profile, url: requested })
+    if (fields.url === '' || (profile.url !== '' && fields.url !== profile.url)) {
+      throw new WebsiteProfileError('session-import-target', 'The website of the destination does not match')
+    }
+    this.requireEditable(id)
+    const install = await prepare(this.view(profile), new URL(fields.url))
+    if (this.requireProfile(id) !== profile) {
+      throw new WebsiteProfileError('session-import-target', 'The destination changed during confirmation')
+    }
+    const state = this.requireEditable(id)
+    this.changingAccess.add(id)
+    state.epoch++
+    state.control = 'human'
+    this.notify()
+    try {
+      await this.drainProfileAccount(profile)
+      return await this.serial(async () => {
+        if (this.requireProfile(id) !== profile) {
+          throw new WebsiteProfileError('session-import-target', 'The destination changed during import')
+        }
+        if (profile.access !== 'disabled' || profile.loginConfirmed) {
+          await this.save(this.profiles.map(candidate => candidate.id === id
+            ? { ...candidate, access: 'disabled', loginConfirmed: false } : candidate))
+        }
+        const undo = await install()
+        if (profile.url !== fields.url) {
+          try {
+            await this.save(this.profiles.map(candidate => candidate.id === id ? { ...candidate, url: fields.url } : candidate))
+          } catch (error) {
+            await undo()
+            throw error
+          }
+        }
+        return this.view(this.requireProfile(id))
+      })
+    } finally {
+      this.changingAccess.delete(id)
+      this.notify()
+    }
+  }
+
   /** Browser storage is independent of MCP connectivity; legacy Resume still verifies the pairing.
    * @param input - approved identity. @returns current association; missing or clearing profiles reject.
    */

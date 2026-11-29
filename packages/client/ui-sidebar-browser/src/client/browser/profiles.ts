@@ -5,6 +5,7 @@ import type {
   DesktopWebsiteSessionImportSource,
   DesktopWebsiteAccess, DesktopWebsiteProfile, DesktopWebsiteProfileFailureReason, DesktopWebsiteProfileId, DesktopWebsiteProfileInput,
   DesktopWebsiteProfilesBridge, DesktopWebsiteSavedLogin,
+  DesktopWebsiteSignInImport, DesktopWebsiteSignInDestination, DesktopWebsiteSignInSourceId,
 } from '../../types.ts'
 import { websiteProfileFailureReason } from './profile-failure.ts'
 
@@ -37,6 +38,12 @@ export interface WebsiteProfilesState {
 export interface WebsiteProfileCommands {
   /** Sign-in sources offered by the current Desktop carrier. */
   readonly sessionImportSources?: readonly DesktopWebsiteSessionImportSource[]
+  /** Windows sign-in discovery and saved-profile mutation. */
+  readonly importSignIn?: Omit<DesktopWebsiteSignInImport, 'save'> & {
+    /** @param source - detected profile. @param destination - target and website.
+     * @returns the saved profile, or undefined after reporting a failure. */
+    save(source: DesktopWebsiteSignInSourceId, destination: DesktopWebsiteSignInDestination): Promise<DesktopWebsiteProfile | undefined>
+  }
   /**
    * Save a user-confirmed pairing; the account starts under human control.
    * @param input - name, account label, site address, and MCP server name.
@@ -167,8 +174,14 @@ export function createWebsiteProfilesModel(profiles: DesktopWebsiteProfilesBridg
     return operate(profile, work, () => ({ kind, seq: ++sequence, name }))
   }
 
+  const signIn = profiles.importSignIn
   const commands: WebsiteProfileCommands = {
     ...(profiles.sessionImportSources === undefined ? {} : { sessionImportSources: profiles.sessionImportSources }),
+    ...(signIn === undefined ? {} : { importSignIn: {
+      discover: () => track(signIn.discover()),
+      save: (source, target) => operate(target.kind === 'existing' ? target.id : undefined,
+        () => signIn.save(source, target), saved => ({ kind: 'imported', seq: ++sequence, name: saved.name })),
+    } }),
     create: (input, importFrom) => operate(undefined,
       () => importFrom === undefined ? profiles.create(input) : profiles.create(input, importFrom),
       created => ({ kind: importFrom === undefined ? 'created' : 'imported', seq: ++sequence, name: created.name })),

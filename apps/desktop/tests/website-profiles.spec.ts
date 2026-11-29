@@ -167,6 +167,39 @@ describe('desktop website profiles', () => {
     expect(existsSync(filename)).toBe(false)
   })
 
+  it('withdraws previous account authority before installing a new sign-in in a saved MCP profile', async () => {
+    const filename = await metadataPath()
+    const drain = vi.fn(async () => {})
+    const profiles = new DesktopWebsiteProfiles(filename, async () => {}, PAIRING, drain)
+    const created = await profiles.create({ ...PAIRED, access: 'automatic' })
+    await profiles.setControl(created.id, 'agent')
+    const undo = vi.fn(async () => {})
+    const prepare = vi.fn(async () => async () => {
+      expect(drain).toHaveBeenCalledOnce()
+      expect(() => profiles.assertAvailable(created.id)).toThrow('access change is in progress')
+      expect(await storedProfiles(filename)).toMatchObject([{ id: created.id, access: 'disabled', loginConfirmed: false }])
+      return undo
+    })
+    await expect(profiles.importSignIn(created.id, OTHER.url, prepare)).rejects.toThrow('[website-profile/session-import-target]')
+    expect(prepare).not.toHaveBeenCalled()
+    expect(drain).not.toHaveBeenCalled()
+    await expect(profiles.importSignIn(created.id, created.url, prepare)).resolves.toEqual({ ...created, access: 'disabled' })
+    expect(undo).not.toHaveBeenCalled()
+    expect(profiles.binding(created.id)).toEqual(MCP_BINDING)
+  })
+
+  it('rolls back a blank profile’s imported cookies when saving its landing page fails', async () => {
+    const filename = await metadataPath()
+    const profiles = new DesktopWebsiteProfiles(filename, async () => {}, PAIRING, async () => {})
+    const created = await profiles.create({ name: 'Personal', accountLabel: '', mcpServerName: '', url: '' })
+    const undo = vi.fn(async () => {})
+    atomicWriteFailures.push(new Error('profile metadata is unwritable'))
+    await expect(profiles.importSignIn(created.id, PAIRED.url, async () => async () => undo))
+      .rejects.toThrow('[website-profile/save-failed]')
+    expect(undo).toHaveBeenCalledOnce()
+    expect(await profiles.acquire(created.id)).toEqual(created)
+  })
+
   it('refuses a configuration change during confirmation and never commits the stale pairing', async () => {
     const filename = await metadataPath()
     const inspect = vi.fn().mockResolvedValueOnce(MCP_BINDING)

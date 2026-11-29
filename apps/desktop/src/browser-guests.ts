@@ -96,14 +96,7 @@ export class DesktopBrowserGuests {
     drainAccount: (account: DesktopWebsiteAccount) => Promise<void>,
     credentials?: ConstructorParameters<typeof DesktopWebsiteProfiles>[4]): DesktopWebsiteProfiles {
     return new DesktopWebsiteProfiles(filename, async (id) => {
-      const releases = [...this.leases].filter(([, lease]) => lease.profile === id)
-        .map(([lease, held]) => this.release(held.owner, lease))
-      const results = await Promise.allSettled(releases)
-      const failures = results.filter(result => result.status === 'rejected').map((result): unknown => result.reason)
-      if (failures.length === 1) throw failures[0]
-      if (failures.length !== 0) throw new AggregateError(failures, 'Desktop website guests failed to drain')
-      const storage = session.fromPartition(websitePartition(id))
-      await this.drainNativeGuests([...this.nativeGuests].filter(native => native.session === storage))
+      const storage = await this.closeProfileGuests(id)
       await storage.clearStorageData()
       await storage.clearCache()
       await storage.clearAuthCache()
@@ -131,6 +124,60 @@ export class DesktopBrowserGuests {
       throw new WebsiteProfileError('session-import-failed', 'Firefox cookies could not be installed')
     }
     return clear
+  }
+
+  private async closeProfileGuests(id: DesktopWebsiteProfileId): Promise<Session> {
+    const releases = [...this.leases].filter(([, lease]) => lease.profile === id)
+      .map(([lease, held]) => this.release(held.owner, lease))
+    const results = await Promise.allSettled(releases)
+    const failures = results.filter(result => result.status === 'rejected').map((result): unknown => result.reason)
+    if (failures.length === 1) throw failures[0]
+    if (failures.length !== 0) throw new AggregateError(failures, 'Desktop website guests failed to drain')
+    const storage = session.fromPartition(websitePartition(id))
+    await this.drainNativeGuests([...this.nativeGuests].filter(native => native.session === storage))
+    return storage
+  }
+
+  /**
+   * Replace matching cookie identities in an existing profile while its guests are closed.
+   * @param id - existing profile fenced by the profile registry.
+   * @param site - the approved website.
+   * @param cookies - Main-validated sign-in cookies for that site.
+   * @returns a rollback for the touched cookies if the landing address cannot be saved.
+   */
+  async mergeProfileCookies(id: DesktopWebsiteProfileId, site: URL, cookies: readonly CookiesSetDetails[]): Promise<() => Promise<void>> {
+    const storage = await this.closeProfileGuests(id)
+    await storage.closeAllConnections()
+    const prior = await storage.cookies.get({ domain: site.hostname })
+    const applied: CookiesSetDetails[] = []
+    const undo = async (): Promise<void> => {
+      for (const cookie of applied.toReversed()) await storage.cookies.set(cookie)
+      await storage.cookies.flushStore()
+    }
+    try {
+      for (const cookie of cookies) {
+        const domain = cookie.domain ?? site.hostname
+        const previous = prior.find(entry => entry.domain === domain && entry.name === cookie.name && entry.path === cookie.path)
+        const restore = previous === undefined ? { ...cookie, expirationDate: 1 } : {
+          ...cookie, value: previous.value, sameSite: previous.sameSite,
+          secure: previous.secure ?? false, httpOnly: previous.httpOnly ?? false,
+        }
+        if (previous !== undefined) {
+          if (previous.expirationDate === undefined) delete restore.expirationDate
+          else restore.expirationDate = previous.expirationDate
+        }
+        await storage.cookies.set(cookie)
+        applied.push(restore)
+      }
+      await storage.cookies.flushStore()
+      return undo
+    } catch (_error: unknown) {
+      try { await undo() }
+      catch (_rollbackError: unknown) {
+        throw new WebsiteProfileError('session-import-failed', 'Sign-in cookie rollback did not finish')
+      }
+      throw new WebsiteProfileError('session-import-failed', 'Sign-in cookies could not be installed')
+    }
   }
 
   /**

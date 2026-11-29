@@ -168,10 +168,35 @@ export interface DesktopWebsiteProfile {
 /** Non-secret profile failure categories translated by the Browser UI. */
 export type DesktopWebsiteProfileFailureReason = 'invalid-name' | 'invalid-account-label' | 'invalid-url' | 'unsafe-url'
   | 'invalid-mcp-name' | 'mcp-unavailable' | 'host-unavailable' | 'cancelled' | 'profile-limit' | 'pairing-changed'
-  | 'save-failed' | 'session-import-empty' | 'session-import-failed' | 'session-import-site' | 'session-import-protection' | 'unknown'
+  | 'save-failed' | 'session-import-empty' | 'session-import-failed' | 'session-import-site' | 'session-import-protection'
+  | 'session-import-source' | 'session-import-target' | 'unknown'
 
 /** Browsers supported by the native, site-scoped sign-in importer. */
 export type DesktopWebsiteSessionImportSource = 'firefox' | 'zen' | 'helium'
+
+/** Main-issued identity for a detected, local sign-in source. */
+export type DesktopWebsiteSignInSourceId = Branded<'DesktopWebsiteSignInSourceId'>
+
+/** Display data for a detected browser profile. Local paths and credentials stay in Main. */
+export interface DesktopWebsiteSignInSource {
+  readonly id: DesktopWebsiteSignInSourceId
+  readonly browser: DesktopWebsiteSessionImportSource
+  readonly name: string
+}
+
+/** Import one website into a new personal profile or an existing saved profile. */
+export type DesktopWebsiteSignInDestination =
+  | { readonly kind: 'new'; readonly name: string; readonly url: string }
+  | { readonly kind: 'existing'; readonly id: DesktopWebsiteProfileId; readonly url: string }
+
+/** Windows-only discovery and explicitly confirmed sign-in migration. */
+export interface DesktopWebsiteSignInImport {
+  /** @returns installed browser profile labels and opaque IDs. */
+  discover(this: void): Promise<readonly DesktopWebsiteSignInSource[]>
+  /** @param source - a detected profile. @param destination - approved website and destination.
+   * @returns saved profile after native confirmation and cookie installation. */
+  save(this: void, source: DesktopWebsiteSignInSourceId, destination: DesktopWebsiteSignInDestination): Promise<DesktopWebsiteProfile>
+}
 
 /** Browser profile fields. Empty MCP name creates a personal profile with an optional landing address. */
 export interface DesktopWebsiteProfileInput {
@@ -187,6 +212,8 @@ export interface DesktopWebsiteProfileInput {
 export interface DesktopWebsiteProfilesBridge {
   /** Native sign-in sources supported on this platform. */
   readonly sessionImportSources?: readonly DesktopWebsiteSessionImportSource[]
+  /** Installed-profile discovery and sign-in migration on Windows. */
+  readonly importSignIn?: DesktopWebsiteSignInImport
   /** @returns profiles without passwords, cookies or filesystem paths. */
   list(this: void): Promise<readonly DesktopWebsiteProfile[]>
   /** @param input - user-confirmed pairing. @param importFrom - browser for the optional native sign-in import.

@@ -61,6 +61,8 @@ export const DESKTOP_IPC = {
   devicePreviewStop: 'dsh-desktop:device-preview-stop',
   websiteProfilesList: 'dsh-desktop:website-profiles-list',
   websiteProfilesCreate: 'dsh-desktop:website-profiles-create',
+  websiteSignInSources: 'dsh-desktop:website-sign-in-sources',
+  websiteSignInImport: 'dsh-desktop:website-sign-in-import',
   websiteProfilesUrl: 'dsh-desktop:website-profiles-url',
   websiteProfilesAcquire: 'dsh-desktop:website-profiles-acquire',
   websiteProfilesControl: 'dsh-desktop:website-profiles-control',

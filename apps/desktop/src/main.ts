@@ -1,6 +1,7 @@
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, win32 } from 'node:path'
@@ -23,6 +24,7 @@ import {
   shell,
   type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
+  type WebContents,
 } from 'electron'
 import {
   CUSTOM_HARNESS_PRODUCT,
@@ -69,7 +71,8 @@ import { DesktopBrowserPopout } from './browser-popout.ts'
 import { discoverLocalBrowserServers } from './browser-local-servers.ts'
 import { DesktopBrowserPreview } from './browser-preview.ts'
 import { BrowserProjectAccess, browserProjectId } from './browser-project-access.ts'
-import type { DesktopBrowserLeaseId } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
+import type { DesktopBrowserLeaseId, DesktopWebsiteSessionImportSource, DesktopWebsiteSignInSourceId,
+  DesktopWebsiteSignInSource } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import { captureBrowserAnnotation, pickBrowserElement } from './browser-annotation.ts'
 import { DesktopBrowserCaptureFiles } from './browser-capture-files.ts'
 import { DesktopDevicePreviews } from './device-preview.ts'
@@ -79,6 +82,7 @@ import { parseWebsiteProfileId } from './website-profiles.ts'
 import { readFirefoxWebsiteCookies } from './firefox-website-cookies.ts'
 import { readHeliumWebsiteCookies } from './helium-website-cookies.ts'
 import { canImportWebsiteCookies } from './website-cookie-import.ts'
+import { discoverWebsiteSignInSources } from './website-profile-sources.ts'
 import { WebsiteProfileError } from './website-profile-errors.ts'
 import { DesktopWebsiteCredentials, electronWebsiteCredentialProtector } from './website-credentials.ts'
 import { DesktopWebsiteLogin, electronWebsiteLoginForm } from './website-login.ts'
@@ -1268,6 +1272,83 @@ async function main(): Promise<void> {
     assertProductSender(event)
     return websiteAuthority.projectProfiles(await websiteProfiles.list())
   })
+  const signInBrowserNames = { firefox: 'Firefox', zen: 'Zen', helium: 'Helium' }
+  const assertSignInWindow = (owner: BrowserWindow): void => {
+    if (owner.isDestroyed() || owner !== mainWindow) throw new WebsiteProfileError('cancelled', 'Import window closed')
+  }
+  const requireSignInSite = (site: URL): void => {
+    if (!canImportWebsiteCookies(site)) {
+      throw new WebsiteProfileError('session-import-site', 'Sign-in import requires a secure website')
+    }
+  }
+  const readApprovedSignIn = async (owner: BrowserWindow, source: DesktopWebsiteSessionImportSource,
+    selected: string, site: URL, destination?: { readonly sourceName: string; readonly name: string; readonly existing: boolean }) => {
+    requireSignInSite(site)
+    assertSignInWindow(owner)
+    const browser = signInBrowserNames[source]
+    const consent = await ordinaryMessageBox({
+      type: 'question', title: formatDesktopMessage(locale.messages.websiteImportTitle, { browser }),
+      message: destination === undefined
+        ? formatDesktopMessage(locale.messages.websiteImportMessage, { browser, website: site.origin })
+        : formatDesktopMessage(locale.messages.websiteWizardImportMessage,
+          { browser, source: destination.sourceName, website: site.origin, target: destination.name }),
+      detail: destination?.existing === true ? locale.messages.websiteWizardImportExisting : locale.messages.websiteImportDetail,
+      buttons: [locale.messages.websiteImportConfirm, locale.messages.cancel], defaultId: 1, cancelId: 1,
+    })
+    if (consent.response !== 0) throw new WebsiteProfileError('cancelled', 'Browser sign-in import cancelled')
+    assertSignInWindow(owner)
+    const cookies = await (source === 'helium' ? readHeliumWebsiteCookies : readFirefoxWebsiteCookies)(selected, site)
+    assertSignInWindow(owner)
+    return cookies
+  }
+  if (process.platform === 'win32') {
+    type SignInSource = Awaited<ReturnType<typeof discoverWebsiteSignInSources>>[number]
+    const sourcesByOwner = new WeakMap<WebContents, ReadonlyMap<string, SignInSource>>()
+    ipcMain.handle(DESKTOP_IPC.websiteSignInSources, async (event): Promise<readonly DesktopWebsiteSignInSource[]> => {
+      assertProductSender(event)
+      const roaming = process.env.APPDATA ?? app.getPath('appData')
+      const sources = await discoverWebsiteSignInSources(roaming, process.env.LOCALAPPDATA ?? roaming)
+      assertProductSender(event)
+      const inventory = new Map<string, SignInSource>()
+      const summaries = sources.map((source) => {
+        const id = randomUUID() as DesktopWebsiteSignInSourceId
+        inventory.set(id, source)
+        return { id, browser: source.browser, name: source.name }
+      })
+      sourcesByOwner.set(event.sender, inventory)
+      return summaries
+    })
+    ipcMain.handle(DESKTOP_IPC.websiteSignInImport, async (event, id: unknown, target: unknown) => {
+      assertProductSender(event)
+      const owner = mainWindow
+      const source = typeof id === 'string' ? sourcesByOwner.get(event.sender)?.get(id) : undefined
+      if (source === undefined || owner === undefined) {
+        throw new WebsiteProfileError('session-import-source', 'The detected browser profile is unavailable')
+      }
+      if (typeof target !== 'object' || target === null || !('kind' in target) || !('url' in target)) {
+        throw new WebsiteProfileError('session-import-target', 'Invalid sign-in destination')
+      }
+      if (target.kind === 'new' && 'name' in target && typeof target.name === 'string') {
+        const name = target.name.trim()
+        return websiteProfiles.create({ name, url: target.url, accountLabel: '', mcpServerName: '' }, async (profile, site) => {
+          const cookies = await readApprovedSignIn(owner, source.browser, source.path, site,
+            { sourceName: source.name, name, existing: false })
+          return browserGuests.seedProfileCookies(profile, cookies)
+        })
+      }
+      if (target.kind === 'existing' && 'id' in target) {
+        return websiteProfiles.importSignIn(target.id, target.url, async (profile, site) => {
+          const cookies = await readApprovedSignIn(owner, source.browser, source.path, site,
+            { sourceName: source.name, name: profile.name, existing: true })
+          return () => {
+            assertSignInWindow(owner)
+            return browserGuests.mergeProfileCookies(profile.id, site, cookies)
+          }
+        })
+      }
+      throw new WebsiteProfileError('session-import-target', 'Invalid sign-in destination')
+    })
+  }
   ipcMain.handle(DESKTOP_IPC.websiteProfilesCreate, async (event, input: unknown, importFrom?: unknown) => {
     assertProductSender(event)
     if (importFrom === undefined || importFrom === false) return websiteProfiles.create(input)
@@ -1276,15 +1357,10 @@ async function main(): Promise<void> {
     if ((source !== 'firefox' && source !== 'zen' && source !== 'helium') || process.platform !== 'win32' || owner === undefined) {
       throw new WebsiteProfileError('session-import-failed', 'Browser sign-in import is unavailable')
     }
-    const browser = { firefox: 'Firefox', zen: 'Zen', helium: 'Helium' }[source]
-    const assertImportWindow = (): void => {
-      if (owner.isDestroyed() || owner !== mainWindow) throw new WebsiteProfileError('cancelled', 'Import window closed')
-    }
+    const browser = signInBrowserNames[source]
     return websiteProfiles.create(input, async (id, site) => {
-      if (!canImportWebsiteCookies(site)) {
-        throw new WebsiteProfileError('session-import-site', 'Sign-in import requires a secure website')
-      }
-      assertImportWindow()
+      requireSignInSite(site)
+      assertSignInWindow(owner)
       const picker = await dialog.showOpenDialog(owner, source === 'helium'
         ? { title: locale.messages.websiteHeliumSelect, properties: ['openDirectory'] }
         : {
@@ -1294,17 +1370,7 @@ async function main(): Promise<void> {
         })
       const selected = picker.filePaths[0]
       if (picker.canceled || selected === undefined) throw new WebsiteProfileError('cancelled', 'Browser profile selection cancelled')
-      assertImportWindow()
-      const consent = await ordinaryMessageBox({
-        type: 'question', title: formatDesktopMessage(locale.messages.websiteImportTitle, { browser }),
-        message: formatDesktopMessage(locale.messages.websiteImportMessage, { browser, website: site.origin }),
-        detail: locale.messages.websiteImportDetail,
-        buttons: [locale.messages.websiteImportConfirm, locale.messages.cancel], defaultId: 1, cancelId: 1,
-      })
-      if (consent.response !== 0) throw new WebsiteProfileError('cancelled', 'Browser sign-in import cancelled')
-      assertImportWindow()
-      const cookies = await (source === 'helium' ? readHeliumWebsiteCookies : readFirefoxWebsiteCookies)(selected, site)
-      assertImportWindow()
+      const cookies = await readApprovedSignIn(owner, source, selected, site)
       return browserGuests.seedProfileCookies(id, cookies)
     })
   })

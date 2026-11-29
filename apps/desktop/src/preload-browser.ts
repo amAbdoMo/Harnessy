@@ -3,6 +3,7 @@ import { ipcRenderer } from 'electron'
 import type {
   DesktopBrowserBridge, DesktopBrowserLeaseId, DesktopWebsiteProfilesBridge, DesktopWebsiteRequestsBridge, DesktopWebsiteHostSnapshot,
   DesktopWebsiteProfileId, DesktopBrowserDefaults, BrowserDataKind, BrowserCaptureFile, DesktopBrowserCaptureFiles,
+  DesktopWebsiteSignInImport,
 } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import { DESKTOP_IPC } from './ipc.ts'
 
@@ -141,7 +142,15 @@ export function createDesktopBrowserBridge(): DesktopBrowserBridge {
       onChanged: (listener) => { requestListeners.add(listener); return () => { requestListeners.delete(listener) } },
     },
     profiles: {
-      ...(process.platform === 'win32' ? { sessionImportSources: ['firefox', 'zen', 'helium'] as const } : {}),
+      ...(process.platform === 'win32' ? {
+        sessionImportSources: ['firefox', 'zen', 'helium'] as const,
+        importSignIn: {
+          discover: () => ipcRenderer.invoke(DESKTOP_IPC.websiteSignInSources) as ReturnType<DesktopWebsiteSignInImport['discover']>,
+          save: (source, target) => ipcRenderer.invoke(
+            DESKTOP_IPC.websiteSignInImport, source, target,
+          ) as ReturnType<DesktopWebsiteSignInImport['save']>,
+        } satisfies DesktopWebsiteSignInImport,
+      } : {}),
       list: () => ipcRenderer.invoke(DESKTOP_IPC.websiteProfilesList) as ReturnType<DesktopWebsiteProfilesBridge['list']>,
       create: (input, importFrom) => ipcRenderer.invoke(DESKTOP_IPC.websiteProfilesCreate,
         input, importFrom) as ReturnType<DesktopWebsiteProfilesBridge['create']>,

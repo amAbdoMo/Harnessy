@@ -16,6 +16,7 @@ import { assertNever } from '@deepseek-ai/dsh-util-values'
 import css from './Browser.module.css'
 import { BrowserAccessPicker } from './BrowserAccessPicker.tsx'
 import { BrowserProfileImport } from './BrowserProfileImport.tsx'
+import { BrowserSignInWizard } from './BrowserSignInWizard.tsx'
 import { resolveWebsiteProfileInput, type WebsiteProfileInputIssue } from '../browser/profile-input.ts'
 import { websiteProfileFailureText } from './profile-failure-text.ts'
 
@@ -89,7 +90,7 @@ export function BrowserProfilePicker({
   const state = useWebsiteProfiles(current => current)
   const draft = useStore(current => current)
   const [open, setOpen] = useState(false)
-  const [dialog, setDialog] = useState<'create' | 'import'>()
+  const [dialog, setDialog] = useState<'create' | 'import' | 'sign-in'>()
   // One operation at a time: a second request would race the first one's result.
   const blocked = state.creating || state.busy !== undefined
   const heading: MenuEntry[] = state.profiles.length === 0
@@ -159,6 +160,11 @@ export function BrowserProfilePicker({
         <MenuItemButton disabled={blocked} onSelect={() => { setOpen(false); setDialog('import') }}>
           {t('profiles.import.title')}
         </MenuItemButton>
+        {profiles.importSignIn !== undefined && (
+          <MenuItemButton disabled={blocked} onSelect={() => { setOpen(false); setDialog('sign-in') }}>
+            {t('profiles.wizard.menu')}
+          </MenuItemButton>
+        )}
       </Menu>
       {dialog === 'import' && <BrowserProfileImport t={t} onClose={() => { setDialog(undefined) }} onChoose={(site) => {
         actions.importSite(site)
@@ -168,6 +174,10 @@ export function BrowserProfilePicker({
         <BrowserProfileCreate draft={draft} edit={actions.edit} creating={state.creating} onCreate={create} listMcpServers={listMcpServers}
           importSources={profiles.sessionImportSources ?? []}
           onClose={() => { actions.discard(); setDialog(undefined) }} t={t} />
+      )}
+      {dialog === 'sign-in' && profiles.importSignIn !== undefined && (
+        <BrowserSignInWizard command={profiles.importSignIn} profiles={state.profiles} blocked={blocked} t={t}
+          onClose={() => { setDialog(undefined) }} onSaved={(saved) => { setDialog(undefined); openProfile(saved) }} />
       )}
     </>
   )

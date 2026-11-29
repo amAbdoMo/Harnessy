@@ -17,6 +17,7 @@ import type { Duplex } from 'node:stream'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { zstdDecompress } from 'node:zlib'
@@ -2083,6 +2084,138 @@ describe.skipIf(missing.length > 0)(`built Native Website login${missing.length 
         else cleanupErrors.push(new Error(`Browser privacy acceptance retained diagnostics: ${root}`))
         if (cleanupErrors.length > 0) {
           throw new AggregateError([...(failure === undefined ? [] : [failure]), ...cleanupErrors], 'Browser privacy acceptance failed')
+        }
+      }
+    })
+
+  it.skipIf(process.platform !== 'win32')('discovers Windows sign-in sources and imports into new and existing profiles',
+    { timeout: 240_000, retry: 0 }, async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-browser-sign-in-wizard-'))
+      const env = childEnvironment(root)
+      env.DEEPSEEK_API_KEY = 'fixture-key-not-an-external-credential'
+      const model = websiteModelFixture()
+      const website = createServer((request, response) => {
+        const account = /(?:^|; )wizard=(first|second)(?:;|$)/u.exec(request.headers.cookie ?? '')?.[1] ?? 'signed-out'
+        response.setHeader('content-type', 'text/html; charset=utf-8')
+        response.end(`<!doctype html><title>Sign-in wizard fixture</title><p id="state">${account}</p>`)
+      })
+      const profileName = 'Imported test account'
+      let running: ElectronApplication | undefined
+      let failure: unknown
+      try {
+        const url = `${(await listen(website)).replace('127.0.0.1', 'localhost')}/account`
+        const firefoxRoot = join(env.APPDATA!, 'Mozilla', 'Firefox')
+        const sources = ['first', 'second'].map((account, index) => {
+          const directory = join(firefoxRoot, 'Profiles', account)
+          mkdirSync(directory, { recursive: true })
+          const path = join(directory, 'cookies.sqlite')
+          const database = new DatabaseSync(path)
+          try {
+            database.exec(`CREATE TABLE moz_cookies (name TEXT, value TEXT, host TEXT, path TEXT,
+              expiry INTEGER, isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER, originAttributes TEXT)`)
+            const insert = database.prepare('INSERT INTO moz_cookies VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            const expiry = Math.floor(Date.now() / 1000) + 3600
+            insert.run('wizard', account, 'localhost', '/', expiry, 0, 1, 1, '')
+            insert.run('excluded', 'other-host', '127.0.0.1', '/', expiry, 0, 1, 1, '')
+          } finally { database.close() }
+          return { path, account, entry: `[Profile${index}]\nName=Fixture ${account}\nIsRelative=1\nPath=Profiles/${account}\n` }
+        })
+        writeFileSync(join(firefoxRoot, 'profiles.ini'), sources.map(source => source.entry).join('\n'))
+        const before = await Promise.all(sources.map(source => readFile(source.path)))
+        const modelUrl = await listen(model.server)
+        await new DesktopProjectManager(resolveDesktopPaths(env.DSH_HOME, env.DSH_DESKTOP_PROFILE_DIR), { dsh: project }).applyRelease()
+        writeFileSync(join(env.DSH_DESKTOP_PROFILE_DIR!, 'cordis.patch.yml'),
+          '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n'
+          + `- id: llm-deepseek\n  disabled: false\n  config:\n    baseURL: ${modelUrl}\n    thinking: disabled\n`
+          + '- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n    reasoningEffort: off\n')
+        const active = await launchBrowserAcceptanceDesktop(env)
+        running = active
+        const page = await englishBrowserAcceptancePage(active)
+        const composer = page.locator('[data-composer-input][contenteditable="true"]').last()
+        await composer.waitFor({ timeout: 120_000 })
+        await composer.fill('Start a chat for testing the browser sign-in wizard. Reply without tools.')
+        await composer.press('Enter')
+        await page.locator('[data-chat-turn]').getByText('Website acceptance', { exact: true }).last().waitFor({ timeout: 60_000 })
+        await page.locator('[data-sidebar-right-expand]').click()
+        await page.locator('[data-sidebar-right-guide-entry="browser"]').click()
+        const profileMenu = page.getByRole('button', { name: 'Saved website profiles', exact: true })
+        const wizard = page.getByRole('dialog', { name: 'Import browser sign-in', exact: true })
+        const startWizard = async (account: string): Promise<void> => {
+          await profileMenu.click()
+          await page.getByRole('menuitem', { name: 'Import browser sign-in…', exact: true }).click()
+          await wizard.getByRole('combobox', { name: 'Source browser profile' }).click()
+          await page.getByRole('option', { name: `Firefox · Fixture ${account}`, exact: true }).click()
+        }
+        const confirm = async (account: string, label: 'Cancel' | 'Import sign-in'): Promise<void> => {
+          await wizard.getByRole('button', { name: 'Continue', exact: true }).click()
+          const dialogUrl = 'dsh-app://shell/update-dialog.html'
+          await expect.poll(() => active.windows().map(window => window.url())).toContain(dialogUrl)
+          const consent = active.windows().find(window => window.url() === dialogUrl)!
+          const dialog = consent.getByRole('dialog')
+          expect(await dialog.innerText()).toContain(`Firefox (Fixture ${account})`)
+          expect(await dialog.innerText()).toContain(profileName)
+          expect(await dialog.innerText()).toContain(new URL(url).origin)
+          await dialog.getByRole('button', { name: label, exact: true }).click()
+        }
+        const listed = () => page.evaluate(() => (window as ProductWindow).dshDesktop!.browser.profiles.list())
+
+        await startWizard('first')
+        await wizard.getByLabel('Name', { exact: true }).fill(profileName)
+        await wizard.getByLabel('Site address', { exact: true }).fill(url)
+        await confirm('first', 'Cancel')
+        await expect.poll(() => wizard.getByRole('button', { name: 'Continue' }).isEnabled()).toBe(true)
+        expect(await listed()).toEqual([])
+        await confirm('first', 'Import sign-in')
+        await wizard.waitFor({ state: 'hidden' })
+        const imported = await activeBrowserGuest(page)
+        await expect.poll(() => state(active, imported)).toBe('first')
+        const [saved] = await listed()
+        expect(saved).toMatchObject({ name: profileName, url, control: 'human', access: 'disabled' })
+        await active.evaluate(({ webContents }, { id, url }) => webContents.fromId(id)!.session.cookies.set({
+          url, name: 'keep', value: 'same-profile-cookie', path: '/', expirationDate: Date.now() / 1000 + 3600,
+        }), { id: imported, url })
+
+        await startWizard('second')
+        await wizard.getByRole('combobox', { name: 'Save to', exact: true }).click()
+        await page.getByRole('option', { name: profileName, exact: true }).click()
+        expect(await wizard.getByLabel('Site address', { exact: true }).inputValue()).toBe(url)
+        await confirm('second', 'Import sign-in')
+        await wizard.waitFor({ state: 'hidden' })
+        await expect.poll(async () => state(active, await activeBrowserGuest(page))).toBe('second')
+        expect(await listed()).toEqual([saved])
+        const cookieNames = (desktop: ElectronApplication, id: number) => desktop.evaluate(async ({ webContents }, id) =>
+          (await webContents.fromId(id)!.session.cookies.get({})).map(cookie => cookie.name).sort(), id)
+        expect(await cookieNames(active, await activeBrowserGuest(page))).toEqual(['keep', 'wizard'])
+        expect(await Promise.all(sources.map(source => readFile(source.path)))).toEqual(before)
+
+        await stopDesktop(active, env)
+        running = undefined
+        const restored = await launchBrowserAcceptanceDesktop(env)
+        running = restored
+        const reopened = await englishBrowserAcceptancePage(restored)
+        await reopened.locator('[data-composer-input][contenteditable="true"]').last().waitFor({ timeout: 120_000 })
+        const expand = reopened.locator('[data-sidebar-right-expand]')
+        const reopenedMenu = reopened.getByRole('button', { name: 'Saved website profiles', exact: true })
+        if (await expand.isVisible()) await expand.click()
+        if (!await reopenedMenu.isVisible()) await reopened.locator('[data-sidebar-right-guide-entry="browser"]').click()
+        await reopenedMenu.click()
+        await reopened.getByRole('menuitem', { name: new RegExp(profileName, 'u') }).click()
+        const guest = await activeBrowserGuest(reopened)
+        await expect.poll(() => state(restored, guest)).toBe('second')
+        expect(await cookieNames(restored, guest)).toEqual(['keep', 'wizard'])
+        expect(model.errors).toEqual([])
+      } catch (error) { failure = error; throw error }
+      finally {
+        model.dispose()
+        const cleanupErrors: unknown[] = []
+        if (running !== undefined) { try { await stopDesktop(running, env) } catch (error) { cleanupErrors.push(error) } }
+        for (const server of [website, model.server]) {
+          if (server.listening) { try { await closeServer(server) } catch (error) { cleanupErrors.push(error) } }
+        }
+        if (failure === undefined && cleanupErrors.length === 0) await removeOwned(root)
+        else cleanupErrors.push(new Error(`Native sign-in wizard test retained diagnostics: ${root}`))
+        if (cleanupErrors.length > 0) {
+          throw new AggregateError([...(failure === undefined ? [] : [failure]), ...cleanupErrors], 'Native sign-in wizard test failed')
         }
       }
     })
