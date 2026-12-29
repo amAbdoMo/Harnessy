@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write scripts/harnessy-cloud/README.md
+/harnessy-cloud-worker:
+  en: 748f1927cabb3f33
+  zh: d9cc86fdb596fbe5
+/harnessy-cloud-worker/test-without-accounts:
+  en: cef09b5ec1dcf247
+  zh: 77c8214642987099
+/harnessy-cloud-worker/prepare-a-private-linux-pilot:
+  en: bc6531267ad64e5e
+  zh: 64947369c2aecd59
+/harnessy-cloud-worker/submit-and-review:
+  en: 6aecbaf9544838e1
+  zh: 56cfdd6b8c067b20
+/harnessy-cloud-worker/queue-behavior:
+  en: 4e2d89dbf322e56b
+  zh: c63fd327fbb310a6
