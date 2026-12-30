@@ -186,7 +186,11 @@ it.each(actions)('%s joins physical and Host drainage even when pending metadata
   await rm(f.filename)
   await mkdir(f.filename)
   const cleanup = f.profiles[action](f.alias.id)
-  const rejected = expect(cleanup).rejects.toThrow(/EISDIR|EPERM|EACCES|EEXIST/)
+  const rejected = expect(cleanup).rejects.toMatchObject({
+    name: 'WebsiteProfileError',
+    message: '[website-profile/save-failed] Could not save website profile',
+    cause: expect.objectContaining({ code: expect.stringMatching(/^(?:EISDIR|EPERM|EACCES|EEXIST)$/u) }),
+  })
   f.pending.push(cleanup, rejected)
   let finished = false
   void cleanup.then(() => { finished = true }, () => { finished = true })
