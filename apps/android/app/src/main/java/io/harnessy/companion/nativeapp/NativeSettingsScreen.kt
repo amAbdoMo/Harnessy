@@ -42,6 +42,7 @@ data class NativeSettingsActions(
     val openBrowserShare: () -> Unit = {},
     val checkAndroidUpdate: () -> Unit = {},
     val installAndroidUpdate: (AndroidUpdateOffer) -> Unit = {},
+    val openCloud: (() -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -74,6 +75,9 @@ fun NativeSettingsScreen(
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
             LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize().testTag("settings"),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                settings.openCloud?.let { open ->
+                    item { SettingsSurface { SettingsAction(R.string.cloud_title, "open_cloud", true, open) } }
+                }
                 if (canCheckForUpdate) item {
                     SettingsSurface {
                         AndroidUpdateSection(state.androidUpdate,

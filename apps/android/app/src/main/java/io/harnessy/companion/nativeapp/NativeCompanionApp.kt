@@ -69,6 +69,7 @@ fun NativeCompanionApp(viewModel: CompanionViewModel = hiltViewModel()) {
         NativeWorkNavigation(selected, browserAvailable) { destination ->
             when (destination) {
                 WorkDestination.WORK -> navigation.popBackStack("chat", false)
+                WorkDestination.CLOUD -> navigation.navigate("cloud") { popUpTo("chat"); launchSingleTop = true }
                 WorkDestination.BROWSER -> navigation.navigate(workTabRoute(BROWSER_ROUTE)) {
                     popUpTo("chat")
                     launchSingleTop = true
@@ -101,6 +102,9 @@ fun NativeCompanionApp(viewModel: CompanionViewModel = hiltViewModel()) {
                         openBrowserShare = { navigation.navigate(BROWSER_ROUTE) { launchSingleTop = true } },
                         workBottomBar = { workNavigation(WorkDestination.WORK) })
                 }
+                composable("cloud") {
+                    CloudScreen(goLocal = { navigation.popBackStack("chat", false) })
+                }
                 composable("pairing") {
                     BackHandler(enabled = pairingVisible) { viewModel.cancelPairing() }
                     state.companion.pairing?.let { NativePairingScreen(it, viewModel) }
@@ -112,6 +116,7 @@ fun NativeCompanionApp(viewModel: CompanionViewModel = hiltViewModel()) {
                     NativeSettingsScreen(state, viewModel, NativeSettingsActions(
                         goBack = { navigation.popBackStack() },
                         setTheme = viewModel::setTheme,
+                        openCloud = { navigation.navigate("cloud") { launchSingleTop = true } },
                         pauseConnection = viewModel::pauseConnection,
                         resumeConnection = viewModel::resumeConnection,
                         openBrowserShare = { navigation.navigate(BROWSER_ROUTE) { launchSingleTop = true } },

@@ -8,6 +8,8 @@ English | [中文](<README.zh.md>)
 
 ## Summary
 
+Open **Settings → Cloud** to submit and review tasks through a [private gateway](../../scripts/harnessy-cloud/README.md), even when the PC is offline. Cloud access is separate from PC pairing. Choose **Local** to return to chat.
+
 The native Kotlin/Jetpack Compose application provides pairing, existing-session chat, explicit opening of eligible cold chats, approved text history/progress, queued follow-ups to a running PC, and an explicit view-only live browser share. Material 3 screens use lifecycle-aware ViewModel/StateFlow state, Hilt ownership, Compose navigation and DataStore appearance preferences. The Java protocol/storage core remains behind Kotlin interoperability; separate PC consent enables four chat-management actions. Agents, privileged tools, provider credentials and session storage stay PC-owned. Build, JVM, device, pairing and background-delivery evidence are separate; source alone establishes none of them.
 
 ## Table of Contents

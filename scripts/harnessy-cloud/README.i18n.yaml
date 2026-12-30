@@ -3,8 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write scripts/harnessy-cloud/README.md
 /harnessy-cloud-worker:
-  en: 748f1927cabb3f33
-  zh: d9cc86fdb596fbe5
+  en: 288fab0a2eacc54e
+  zh: a022e209dfef36c3
+/harnessy-cloud-worker/connect-desktop-and-android:
+  en: 39f94cb4dc6724af
+  zh: 26512b9d732ed02d
 /harnessy-cloud-worker/test-without-accounts:
   en: cef09b5ec1dcf247
   zh: 77c8214642987099

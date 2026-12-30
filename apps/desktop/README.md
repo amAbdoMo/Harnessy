@@ -2,6 +2,8 @@
 
 English | [中文](README.zh.md)
 
+Choose **Harnessy Cloud** in the application menu to submit and review tasks through a [private gateway](../../scripts/harnessy-cloud/README.md). Choose **Local** to return to your existing workspace. Cloud sign-in is separate from local chats.
+
 Harnessy's native shell does not submit product analytics or subscribe to analytics policy. Startup, account changes, and update installation do not depend on analytics intake.
 
 The desktop application is an Electron shell around the complete dsh Web application. An Electron RunAsNode child starts the shared profile runner, and Electron immediately loads the packaged Web entry at `dsh-app://app/`. Its shared loading page waits for Host boot injections, then starts the client without navigating to another document. Electron forwards application HTTP requests to the authenticated Web Host, dropping connection-level response headers (`transfer-encoding`, `connection`, `keep-alive`) that describe the Node fetch rather than the resource, and marking plugin bundle responses `no-store` because their per-launch revisions would only accumulate in Chromium's disk cache; WebSocket streams connect to that Host with credentials attached only for the owned application window. Node IPC carries boot injections, readiness, and shutdown. Desktop listens on an OS-assigned port by default, so it cannot collide with Web’s `3080` or a reserved port; a `webserver.config.port` patch can override it.

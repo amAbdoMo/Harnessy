@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import cloud
+import gateway
 import runner
 
 FILE = "lib/hello.js"
@@ -113,6 +114,30 @@ class QueueTest(unittest.TestCase):
 
     def submit(self, request="one", text="Change greeting"):
         return cloud.submit(self.db, self.state, "gallery", self.rev, FILE, text, request)["id"]
+
+    def test_phone_submit_worker_desktop_approval_and_forget(self):
+        db = gateway.connect(self.state)
+        self.addCleanup(db.close)
+        phone = "Bearer " + gateway.grant(db, self.state, "gallery", "phone")
+        desktop = "Bearer " + gateway.grant(db, self.state, "gallery", "desktop")
+
+        def send(grant, action, **fields):
+            return gateway.dispatch(db, self.state, grant, dict(action=action, **fields))
+
+        with patch.object(runner, "ssh_env", return_value=dict(runner.git_env(self.repo),
+                                                              GIT_ALLOW_PROTOCOL="file")), \
+                patch.object(runner, "remote", return_value=self.repo.as_uri()):
+            self.assertEqual(send(phone, "head")["revision"], self.rev)
+        task = send(phone, "submit", revision=self.rev, request="d"*32, path=FILE, instruction="greet")
+        self.assertEqual(send(desktop, "sync")["tasks"][0]["status"], "queued")
+        self.assertEqual(self.cli("work", "--once")["status"], "ready")
+        preview = send(desktop, "preview", **task)
+        self.assertEqual(preview["patch"].encode(), DIFF)
+        send(desktop, "review", sha=runner.digest(DIFF), decision="approved", **task)
+        self.assertEqual(send(phone, "sync")["tasks"][0]["decision"], "approved")
+        self.assertEqual((self.repo / FILE).read_bytes(), SOURCE)
+        self.cli("forget", task["id"])
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM reviews").fetchone()[0], 0)
 
     def test_cli_delivers_only_reversible_patch(self):
         args = ["submit", "--project", "gallery", "--revision", self.rev, "--file", FILE, "--request-id", "r1"]

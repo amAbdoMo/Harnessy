@@ -2,7 +2,23 @@
 
 English | [中文](README.zh.md)
 
-This first version runs on a private Linux host. It accepts a task from a local operator, retrieves one approved file from a pinned GitHub commit, asks Codex Cloud for a diff and checks that diff in a temporary directory. The operator reviews the result. The worker has no network listener, phone or Desktop integration, push path or deployment step. It runs independently of the relay.
+The private Linux worker retrieves one allowed file from a pinned GitHub commit, asks Codex Cloud for a diff and verifies it in a temporary directory. Submit tasks locally or connect Desktop and Android through the optional gateway. The worker runs independently of the PC and relay. It never commits, pushes or deploys a patch.
+
+## Connect Desktop and Android
+
+Complete the Linux setup below first. Run the matching versions of `cloud.py work` and `gateway.py serve` as separate supervised processes under the same private user with the same state directory. Keep all three Python modules together. The gateway listens on 127.0.0.1 port 8765 by default. Expose only `/harnessy-cloud/v1` through a trusted private HTTPS reverse proxy with a valid certificate. Forward POST and OPTIONS, Authorization and Origin unchanged. Disable redirects, caching and logging of headers and bodies. Limit requests and body sizes at the proxy. Do not expose the raw socket or route it through PC pairing.
+
+Run these commands in a private terminal, replacing demo with the configured project. Each grant prints its token once. Keep tokens in a password manager and give each device its own name. A token can consume provider quota, see the last 50 tasks and review any patch for its project. This is a single-owner service. Use a separate read-only GitHub key per repository. Project configuration changes invalidate access until you revoke and issue new grants.
+
+```sh
+python3 gateway.py grant desktop demo
+python3 gateway.py grant phone demo
+python3 gateway.py devices
+```
+
+Open Harnessy Cloud in the Desktop application menu or Cloud from Android Settings. Enter the trusted HTTPS origin without a path and the device token. Choose a file and get the latest commit from the default branch. Submit within an hour. The worker sends the selected file and instructions to Codex Cloud. Refresh to see work from another device. If delivery is unclear, check history before submitting again. Closing the view or disconnecting clears the client sign-in. To disable future requests run `python3 gateway.py revoke phone`. Already queued tasks continue.
+
+Review the commit and diff. The first decision is final for that checksum. Approval enables saving the patch on Desktop or copying it to the Android clipboard, which can expose private code to other software. Review is a workflow decision. The local operator retains CLI export access, and any device with preview access can read the patch. Test changes separately before applying them.
 
 ## Test without accounts
 

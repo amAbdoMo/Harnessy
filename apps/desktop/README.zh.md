@@ -2,6 +2,8 @@
 
 [English](README.md) | 中文
 
+从应用菜单选择 **Harnessy Cloud**，通过[私有网关](../../scripts/harnessy-cloud/README.zh.md)提交和审核任务。选择**本地**返回原工作区。云端登录独立于本地聊天。
+
 Harnessy 原生壳不提交产品埋点，也不订阅埋点策略。启动、账号变化和更新安装都不依赖埋点接收。
 
 桌面应用是完整 dsh Web 应用外的一层 Electron 壳。Electron RunAsNode 子进程启动共享 profile runner，Electron 立即从 `dsh-app://app/` 加载打包内的 Web 入口。共享加载页等待 Host 启动注入，然后在同一文档中启动客户端。Electron 将应用 HTTP 请求转发给已认证的 Web Host，转发时丢弃描述 Node fetch 连接而非资源本身的响应头（`transfer-encoding`、`connection`、`keep-alive`），并把插件 bundle 响应标记为 `no-store`，因为其每次启动都变化的 revision 只会在 Chromium 磁盘缓存中累积；WebSocket 流连接到该 Host，仅为归属的应用窗口附加凭据。Node IPC 承载启动注入、就绪与关闭。Desktop 默认监听系统分配的端口，因此不会与 Web 的 `3080` 或系统保留端口冲突；可通过 `webserver.config.port` patch 覆盖。

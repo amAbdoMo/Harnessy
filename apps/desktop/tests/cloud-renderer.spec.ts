@@ -1,0 +1,92 @@
+import { createHash, webcrypto } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { JSDOM } from 'jsdom'
+import { afterEach, expect, it, vi } from 'vitest'
+
+const html = readFileSync(new URL('../renderer/cloud.html', import.meta.url), 'utf8')
+const script = readFileSync(new URL('../renderer/cloud.js', import.meta.url), 'utf8')
+const patch = '+<script>unchanged text</script>\n'
+const sha = createHash('sha256').update(patch).digest('hex')
+const revision = 'a'.repeat(40)
+const grant = 'hc_' + 'x'.repeat(43)
+let dom: JSDOM
+afterEach(() => { dom.window.close() })
+
+function setup() {
+  dom = new JSDOM(html, { url: 'dsh-app://cloud/cloud.html', runScripts: 'outside-only' })
+  const w = dom.window
+  const task = {
+    id: 'task', path: 'file.js', status: 'ready', title: 'Fix', revision,
+    created: 123, patch_sha256: sha, decision: '',
+  }
+  const fetch = vi.fn(async (url: string, init: RequestInit) => {
+    expect(url).toBe('https://example.org/harnessy-cloud/v1')
+    expect(init).toMatchObject({ redirect: 'error', credentials: 'omit', headers: { Authorization: 'Bearer ' + grant } })
+    const data = JSON.parse(String(init.body)) as Record<string, string>
+    if (data.action === 'head') return Response.json({ revision })
+    if (data.action === 'preview') return Response.json({ id: task.id, sha, patch })
+    if (data.action === 'review') {
+      expect(data.sha).toBe(sha)
+      task.decision = data.decision!
+      return Response.json({ id: task.id, decision: task.decision })
+    }
+    if (data.action === 'submit') throw new Error('lost response')
+    return Response.json({ repository: 'demo/test', files: [task.path], tasks: [task] })
+  })
+  Object.assign(w, { fetch, TextDecoder, TextEncoder, AbortSignal, AbortController })
+  Object.defineProperty(w, 'crypto', { value: webcrypto })
+  w.eval(script)
+  const get = (selector: string) => w.document.querySelector<HTMLInputElement>(selector)!
+  const click = async (selector: string) => {
+    get(selector).click()
+    await vi.waitFor(() => expect(get('progress').hidden).toBe(true))
+  }
+  const login = async (url = 'https://example.org') => {
+    get('#origin').value = url
+    get('#token').value = grant
+    await click('#login button')
+  }
+  return { get, click, login, fetch, task }
+}
+
+it.each(['approved', 'rejected'])('reviews the exact patch and gates export for %s', async (decision) => {
+  const { login, get, click, fetch } = setup()
+  await login('http://example.org')
+  expect(fetch).not.toHaveBeenCalled()
+  await login()
+  expect(get('#token').value).toBe('')
+  await click('#tasks button')
+  expect(get('#patch').textContent).toBe(patch)
+  expect(get('#patch').childElementCount).toBe(0)
+  expect(get('#export').hidden).toBe(true)
+  await click(decision === 'approved' ? '#approve' : '#reject')
+  expect(get('#approve').hidden).toBe(true)
+  expect(get('#export').hidden).toBe(decision !== 'approved')
+})
+
+it('withholds a corrupted patch', async () => {
+  const { login, get, task, click } = setup()
+  task.patch_sha256 = 'b'.repeat(64)
+  await login()
+  await click('#tasks button')
+  expect(get('article').hidden).toBe(true)
+  expect(get('#error').hidden).toBe(false)
+})
+
+it('requires refresh after lost delivery and preserves the request ID on manual retry', async () => {
+  const { login, get, click, fetch } = setup()
+  await login()
+  await click('#resolve')
+  get('#draft').value = 'Fix'
+  get('#draft').dispatchEvent(new dom.window.Event('input'))
+  await click('#send')
+  expect(get('#send').disabled).toBe(true)
+  expect(get('#error').textContent).toContain('Delivery unclear')
+  await click('#refresh')
+  await click('#send')
+  const posts = fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)) as Record<string, string>)
+    .filter(post => post.action === 'submit')
+  expect(posts).toHaveLength(2)
+  expect(posts[0]).toEqual(posts[1])
+  expect(posts[0]).toMatchObject({ path: 'file.js', revision, request: expect.stringMatching(/^[a-f0-9]{32}$/u) })
+})

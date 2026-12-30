@@ -29,6 +29,7 @@ def connect(state):
                 "state_must_be_private")
     db = sqlite3.connect(state / "queue.sqlite")
     db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
     db.execute("""CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, project TEXT NOT NULL,
         config_hash TEXT NOT NULL, path TEXT NOT NULL, revision TEXT NOT NULL,
@@ -51,16 +52,23 @@ def status(db, task_id, *, allow_forgotten=False):
     return dict(row)
 
 
-def submit(db, state, project, revision, path, instruction, request_id):
+def submit(db, state, project, revision, path, instruction, request_id, *, expected_config=None):
     require(re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", project), "invalid_project")
     require(re.fullmatch(r"[a-f0-9]{40}", revision), "expected_full_commit")
     require(re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", request_id), "invalid_request_id")
     require(0 < len(instruction.encode()) <= MAX_INSTRUCTION and instruction.strip()
             and "\x00" not in instruction, "invalid_instruction")
     spec = runner.project(state, project, path)
+    require(expected_config is None or fingerprint(spec) == expected_config, "project_changed")
     params = (project, fingerprint(spec), path, revision, instruction)
     now = int(time.time())
     with db:
+        db.execute("BEGIN IMMEDIATE")
+        if expected_config is not None:
+            require(db.execute("SELECT 1 FROM tasks WHERE request_id=?", (request_id,)).fetchone()
+                    or db.execute("""SELECT count(*) FROM tasks WHERE status IN
+                                  ('queued','fetching','requesting','verifying')""").fetchone()[0] < 8,
+                    "queue_full")
         db.execute("""INSERT INTO tasks
             (id,request_id,project,config_hash,path,revision,instruction,status,created,updated)
             VALUES (?,?,?,?,?,?,?,'queued',?,?) ON CONFLICT(request_id) DO NOTHING""",

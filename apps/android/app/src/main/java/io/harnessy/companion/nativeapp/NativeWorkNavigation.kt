@@ -2,6 +2,7 @@ package io.harnessy.companion.nativeapp
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
@@ -21,6 +22,7 @@ import io.harnessy.companion.R
 
 internal enum class WorkDestination(val label: Int, val icon: ImageVector, val tag: String) {
     WORK(R.string.native_work, Icons.Default.Home, "work_tab"),
+    CLOUD(R.string.cloud_title, Icons.AutoMirrored.Filled.Send, "cloud_tab"),
     BROWSER(R.string.native_browser_share_title, Icons.Default.PlayArrow, "live_browser_tab"),
     SETTINGS(R.string.native_settings, Icons.Default.Settings, "settings_tab"),
 }

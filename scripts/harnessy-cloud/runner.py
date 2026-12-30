@@ -30,17 +30,20 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def project(state, name, path):
+def project(state, name, path=None):
     """Keep repository, SSH and account selection under local operator control."""
     config = json.loads((state / "projects.json").read_bytes())
     spec = config.get(name) if isinstance(config, dict) else None
     fields = {"repository", "files", "deploy_key", "known_hosts", "codex", "codex_home"}
     require(isinstance(spec, dict) and set(spec) == fields, "invalid_project")
-    require(isinstance(spec["files"], list) and path in spec["files"], "file_not_allowed")
-    require(isinstance(path, str) and len(path) <= 240 and all(
-        re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", part) and not part.endswith(".")
-        for part in path.split("/")
-    ), "invalid_path")
+    files = spec["files"]
+    require(isinstance(files, list) and 1 <= len(files) <= 128
+            and (path is None or path in files), "file_not_allowed")
+    for filename in files:
+        require(isinstance(filename, str) and len(filename) <= 240 and all(
+            re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", part) and not part.endswith(".")
+            for part in filename.split("/")
+        ), "invalid_path")
     require(isinstance(spec["repository"], str) and re.fullmatch(
         r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9._-]*", spec["repository"]
     ), "invalid_repository")
@@ -111,8 +114,7 @@ def git_env(work):
                 GIT_TERMINAL_PROMPT="0", GIT_CEILING_DIRECTORIES=str(work.parent))
 
 
-def fetch(work, spec, revision, path):
-    """Never check out the repository, run hooks, or share SSH configuration with Codex."""
+def ssh_env(work, spec):
     key = Path(spec["deploy_key"])
     hosts = Path(spec["known_hosts"])
     require(key.is_file() and not key.is_symlink() and hosts.is_file(), "missing_ssh_files")
@@ -122,8 +124,25 @@ def fetch(work, spec, revision, path):
            "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no",
            "-oUserKnownHostsFile=" + str(hosts), "-oGlobalKnownHostsFile=" + os.devnull,
            "-oForwardAgent=no", "-oConnectTimeout=10"]
-    env = dict(git_env(work), GIT_ALLOW_PROTOCOL="ssh", GIT_SSH_VARIANT="ssh",
-               GIT_SSH_COMMAND=shlex.join(ssh))
+    return dict(git_env(work), GIT_ALLOW_PROTOCOL="ssh", GIT_SSH_VARIANT="ssh",
+                GIT_SSH_COMMAND=shlex.join(ssh))
+
+
+def remote(spec):
+    return "ssh://git@github.com/" + spec["repository"] + ".git"
+
+
+def head(work, spec):
+    result = command(["git", "ls-remote", "--exit-code", remote(spec), "HEAD"],
+                     work, ssh_env(work, spec), "head", timeout=15, limit=256)
+    match = re.fullmatch(rb"([0-9a-f]{40})\tHEAD\n", result)
+    require(match, "no_default_commit")
+    return match[1].decode()
+
+
+def fetch(work, spec, revision, path):
+    """Never check out the repository, run hooks, or share SSH configuration with Codex."""
+    env = ssh_env(work, spec)
     bare = work / "repo"
     bare.mkdir()
 
@@ -131,7 +150,7 @@ def fetch(work, spec, revision, path):
         return command(["git", "-c", "core.hooksPath=" + os.devnull, *args], bare, env, "fetch")
 
     git("init", "--bare", "--template=")
-    git("remote", "add", "origin", "ssh://git@github.com/" + spec["repository"] + ".git")
+    git("remote", "add", "origin", remote(spec))
     git("fetch", "--depth=1", "--filter=blob:none", "--no-tags", "--no-recurse-submodules",
         "origin", revision)
     require(git("rev-parse", "FETCH_HEAD").strip() == revision.encode(), "revision_mismatch")
