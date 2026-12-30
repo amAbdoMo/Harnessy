@@ -47,4 +47,21 @@
     <string name="cloud_publishing">Creating draft…</string>
     <string name="cloud_pr_failed">Could not prepare draft · %1$s</string>
     <string name="cloud_pr_unknown">Check GitHub before proceeding. Publication outcome unknown for %1$s.</string>
+    <string name="cloud_account">Codex account</string>
+    <string name="cloud_task_account">Codex account · %1$s</string>
+    <string name="cloud_auto">Automatic</string>
+    <string name="cloud_route">Use the first available account below %1$d%%</string>
+    <string name="cloud_pin">Use this account only. Stop at %1$d%%</string>
+    <string name="cloud_checking">Checking usage…</string>
+    <string name="cloud_no_usage">Usage unavailable</string>
+    <string name="cloud_blocked">Unavailable</string>
+    <string name="cloud_checked">Checked %1$s</string>
+    <string name="cloud_used">%1$s · %2$d%% used</string>
+    <string name="cloud_resets">" · Resets %1$s"</string>
+    <string name="cloud_window">Quota</string>
+    <string name="cloud_hours">%1$dh</string>
+    <string name="cloud_days">%1$dd</string>
+    <string name="cloud_minutes">%1$d min</string>
+    <string name="cloud_none_available">No account has verified capacity. Check usage and sign-in.</string>
+    <string name="cloud_account_unavailable">Selected account unavailable. Check its usage or sign-in.</string>
 </resources>

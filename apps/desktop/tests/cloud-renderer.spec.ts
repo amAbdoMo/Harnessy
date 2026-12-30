@@ -13,7 +13,12 @@ let dom: JSDOM
 afterEach(() => { dom.window.close() })
 
 const invitation = 'hi_' + 'y'.repeat(43)
-function setup(phaseThree = false) {
+function requestBody(init: RequestInit) {
+  if (typeof init.body !== 'string') throw new Error('Expected a JSON string')
+  return JSON.parse(init.body) as Record<string, string>
+}
+
+function setup(phaseThree = false, profiles = false) {
   dom = new JSDOM(html, { url: 'dsh-app://cloud/cloud.html', runScripts: 'outside-only' })
   const w = dom.window
   const task = {
@@ -22,7 +27,7 @@ function setup(phaseThree = false) {
   }
   const fetch = vi.fn(async (url: string, init: RequestInit) => {
     expect(url).toBe('https://example.org/harnessy-cloud/v1')
-    const data = JSON.parse(String(init.body)) as Record<string, string>
+    const data = requestBody(init)
     expect(init).toMatchObject({ redirect: 'error', credentials: 'omit',
       headers: { Authorization: 'Bearer ' + (data.action === 'redeem' ? invitation : grant) } })
     if (data.action === 'redeem') return Response.json({ token: grant })
@@ -40,6 +45,11 @@ function setup(phaseThree = false) {
       return Response.json({ id: task.id, decision: task.decision })
     }
     if (data.action === 'submit') throw new Error('lost response')
+    if (profiles) return Response.json({ repository: 'demo/test', files: [task.path],
+      threshold: 95, accounts: [
+        { name: 'work', available: false, checked: 123, windows: [{ used: 95, minutes: 300, reset: 2000000000 }] },
+        { name: 'second', available: true, checked: 123, windows: [{ used: 20, minutes: 10080 }] },
+      ], tasks: [{ ...task, account: 'second' }] })
     if (phaseThree) return Response.json({ repository: 'demo/test', files: [task.path, 'other.js', 'extra.js'],
       max_files: 2, can_publish: true, tasks: [task] })
     return Response.json({ repository: 'demo/test', files: [task.path], tasks: [task] })
@@ -54,7 +64,7 @@ function setup(phaseThree = false) {
   const get = (selector: string) => w.document.querySelector<HTMLInputElement>(selector)!
   const click = async (selector: string) => {
     get(selector).click()
-    await vi.waitFor(() => expect(get('progress').hidden).toBe(true))
+    await vi.waitFor(() => { expect(get('progress').hidden).toBe(true) })
   }
   const login = async (url = 'https://example.org') => {
     get('#origin').value = url
@@ -70,6 +80,7 @@ it.each(['approved', 'rejected'])('reviews the exact patch and gates export for 
   expect(fetch).not.toHaveBeenCalled()
   await login()
   expect(get('#token').value).toBe('')
+  expect(get('#profiles').hidden).toBe(true)
   await click('#tasks button')
   expect(get('#patch').textContent).toBe(patch)
   expect(get('#patch').childElementCount).toBe(0)
@@ -100,11 +111,12 @@ it('requires refresh after lost delivery and preserves the request ID on manual 
   expect(get('#error').textContent).toContain('Delivery unclear')
   await click('#refresh')
   await click('#send')
-  const posts = fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)) as Record<string, string>)
+  const posts = fetch.mock.calls.map(([, init]) => requestBody(init))
     .filter(post => post.action === 'submit')
   expect(posts).toHaveLength(2)
   expect(posts[0]).toEqual(posts[1])
-  expect(posts[0]).toMatchObject({ path: 'file.js', revision, request: expect.stringMatching(/^[a-f0-9]{32}$/u) })
+  expect(posts[0]).toMatchObject({ path: 'file.js', revision })
+  expect(posts[0]?.request).toMatch(/^[a-f0-9]{32}$/u)
 })
 
 it('redeems once and keeps the selected files through refresh', async () => {
@@ -118,7 +130,7 @@ it('redeems once and keeps the selected files through refresh', async () => {
   get('#draft').value = 'Update both'
   get('#draft').dispatchEvent(new dom.window.Event('input'))
   await click('#send')
-  const calls = fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)) as Record<string, string>)
+  const calls = fetch.mock.calls.map(([, init]) => requestBody(init))
   expect(calls.filter(call => call.action === 'redeem')).toEqual([{ action: 'redeem' }])
   expect(calls.at(-1)).toMatchObject({ action: 'submit', paths: ['file.js', 'other.js'], revision })
 })
@@ -138,4 +150,32 @@ it('requires explicit confirmation after approval, then displays one draft', asy
   await click('#create')
   expect(get('#publication').textContent).toBe('https://github.com/demo/test/pull/42')
   expect(get('#publish').hidden).toBe(true)
+})
+
+it('shows project usage, retains a pin on refresh and binds it to the request ID', async () => {
+  const { login, get, click, fetch } = setup(false, true)
+  await login()
+  expect(get('#profiles').hidden).toBe(false)
+  expect(get('#account').value).toBe('')
+  expect(get('#usage').textContent).toContain('95% used')
+  expect(get('#usage').textContent).toContain('Resets')
+  const meter = dom.window.document.querySelector<HTMLMeterElement>('#usage .unavailable meter')!
+  expect(meter.value).toBeGreaterThan(meter.high)
+  expect(get('#tasks').textContent).toContain('Codex account · second')
+  await click('#resolve')
+  get('#draft').value = 'Fix'
+  get('#draft').dispatchEvent(new dom.window.Event('input'))
+  await click('#send')
+  await click('#refresh')
+  get('#account').value = 'second'
+  get('#account').dispatchEvent(new dom.window.Event('change'))
+  await click('#refresh')
+  expect(get('#routing').textContent).toContain('this account only')
+  await click('#send')
+  const posts = fetch.mock.calls.map(([, init]) => requestBody(init))
+    .filter(post => post.action === 'submit')
+  expect(posts).toHaveLength(2)
+  expect(posts[0]).not.toHaveProperty('account')
+  expect(posts[1]?.account).toBe('second')
+  expect(posts[0]?.request).not.toBe(posts[1]?.request)
 })

@@ -12,13 +12,16 @@ import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+import accounts
 import runner
 from runner import Rejected, digest, require
 
 DEFAULT_STATE = Path.home() / ".local" / "state" / "harnessy-cloud"
 MAX_INSTRUCTION = 4096
 PUBLIC = """id, project, path, revision, status, created, updated, session, reason,
-            source_sha256, result_sha256, patch_sha256, length(patch) AS patch_bytes"""
+            source_sha256, result_sha256, patch_sha256, length(patch) AS patch_bytes,
+            (SELECT requested FROM task_accounts WHERE task=tasks.id) AS requested,
+            (SELECT selected FROM task_accounts WHERE task=tasks.id) AS account"""
 
 
 def connect(state):
@@ -41,6 +44,7 @@ def connect(state):
         task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
         sha TEXT NOT NULL, device_hash TEXT NOT NULL, phase TEXT NOT NULL,
         number INTEGER, error TEXT)""")
+    accounts.init(db)
     return db
 
 
@@ -56,7 +60,7 @@ def status(db, task_id, *, allow_forgotten=False):
     return dict(row)
 
 
-def submit(db, state, project, revision, path, instruction, request_id, *, expected_config=None):
+def submit(db, state, project, revision, path, instruction, request_id, *, expected_config=None, account=""):
     require(re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", project), "invalid_project")
     require(re.fullmatch(r"[a-f0-9]{40}", revision), "expected_full_commit")
     require(re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", request_id), "invalid_request_id")
@@ -64,6 +68,8 @@ def submit(db, state, project, revision, path, instruction, request_id, *, expec
             and "\x00" not in instruction, "invalid_instruction")
     spec = runner.project(state, project, path)
     require(expected_config is None or fingerprint(spec) == expected_config, "project_changed")
+    require(account == "" or any(a["name"] == account for a in spec.get("accounts", [])),
+            "invalid_account")
     params = (project, fingerprint(spec), path, revision, instruction)
     now = int(time.time())
     with db:
@@ -73,13 +79,18 @@ def submit(db, state, project, revision, path, instruction, request_id, *, expec
                     or db.execute("""SELECT count(*) FROM tasks WHERE status IN
                                   ('queued','fetching','requesting','verifying')""").fetchone()[0] < 8,
                     "queue_full")
-        db.execute("""INSERT INTO tasks
+        inserted = db.execute("""INSERT INTO tasks
             (id,request_id,project,config_hash,path,revision,instruction,status,created,updated)
             VALUES (?,?,?,?,?,?,?,'queued',?,?) ON CONFLICT(request_id) DO NOTHING""",
                    (uuid.uuid4().hex, request_id, *params, now, now))
         row = db.execute("""SELECT id,project,config_hash,path,revision,instruction
                             FROM tasks WHERE request_id=?""", (request_id,)).fetchone()
         require(row[1:] == params, "request_id_conflict")
+        if "accounts" in spec:
+            if inserted.rowcount:
+                db.execute("INSERT INTO task_accounts(task,requested) VALUES(?,?)", (row["id"], account))
+            saved = db.execute("SELECT requested FROM task_accounts WHERE task=?", (row["id"],)).fetchone()
+            require(saved and saved[0] == account, "request_id_conflict")
     return status(db, row["id"])
 
 
@@ -132,18 +143,38 @@ def process(db, state, job):
     task_id = job["id"]
     spec = runner.project(state, job["project"], job["path"])
     require(fingerprint(spec) == job["config_hash"], "project_changed")
-    require(Path(spec["codex"]).is_file() and Path(spec["codex_home"]).is_dir(), "missing_provider")
+    require(Path(spec["codex"]).is_file() and
+            ("accounts" in spec or Path(spec["codex_home"]).is_dir()), "missing_provider")
     with tempfile.TemporaryDirectory(dir=state) as tmp:
         data = runner.fetch(Path(tmp), spec, job["revision"], job["path"])
     require(runner.project(state, job["project"], job["path"]) == spec, "project_changed")
-    if not transition(db, task_id, "fetching", "requesting", source_sha256=runner.fingerprint(data)):
-        return  # Cancellation won the dispatch race.
+    profile = None
+    if "accounts" in spec:
+        require(job["requested"] is not None, "missing_account_selection")
+        profile = accounts.choose(db, state, job, spec)
+        require(runner.project(state, job["project"]) == spec, "project_changed")
+    with db:
+        changed = db.execute("""UPDATE tasks SET status='requesting',updated=?,source_sha256=?
+                                WHERE id=? AND status='fetching'""",
+                             (int(time.time()), runner.fingerprint(data), task_id))
+        if not changed.rowcount:
+            return  # Cancellation won the dispatch race.
+        if profile:
+            db.execute("UPDATE task_accounts SET selected=? WHERE task=?", (profile["name"], task_id))
+            spec = dict(spec, codex_home=profile["codex_home"])
 
     def save_session(session):
         require(transition(db, task_id, "requesting", "requesting", session=session), "session_conflict")
 
-    with tempfile.TemporaryDirectory(dir=state) as tmp:
-        patch = runner.request(Path(tmp), spec, job, data, save_session)
+    try:
+        with tempfile.TemporaryDirectory(dir=state) as tmp:
+            patch = runner.request(Path(tmp), spec, job, data, save_session)
+    finally:
+        if profile:
+            with db:
+                db.execute("""UPDATE account_usage SET pending=1
+                              WHERE project=? AND config_hash=? AND name=?""",
+                           (job["project"], job["config_hash"], profile["name"]))
     require(transition(db, task_id, "requesting", "verifying"), "lost_task")
     with tempfile.TemporaryDirectory(dir=state) as tmp:
         result = runner.verify(Path(tmp), job["path"], data, patch)
@@ -207,7 +238,8 @@ def next_task(db, state):
         result = db.execute("SELECT task AS id,phase AS status,error AS reason,number FROM publications WHERE task=?",
                             (entry["task"],)).fetchone()
         return dict(result) if result else {"id": entry["task"], "status": "forgotten"}
-    job = db.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY rowid LIMIT 1").fetchone()
+    job = db.execute("""SELECT tasks.*,a.requested FROM tasks LEFT JOIN task_accounts a ON a.task=tasks.id
+                        WHERE status='queued' ORDER BY tasks.rowid LIMIT 1""").fetchone()
     if not job:
         return None
     task_id = job["id"]
@@ -234,11 +266,13 @@ def main():
     parser.add_argument("--state", type=Path, default=DEFAULT_STATE)
     commands = parser.add_subparsers(dest="action", required=True)
     add = commands.add_parser("submit", help="Read a task instruction from standard input")
+    add.add_argument("--account", default="", help="Pin to one project account, or omit for automatic selection")
     add.add_argument("--file", action="append", required=True)
     for field in ("project", "revision", "request-id"):
         add.add_argument("--" + field, required=True)
     for action in ("status", "cancel", "patch", "forget"):
         commands.add_parser(action).add_argument("id")
+    commands.add_parser("accounts").add_argument("project")
     commands.add_parser("list")
     commands.add_parser("work").add_argument("--once", action="store_true")
     args = parser.parse_args()
@@ -247,7 +281,12 @@ def main():
     with closing(connect(state)) as db:
         if args.action == "submit":
             prompt = sys.stdin.buffer.read(MAX_INSTRUCTION + 1).decode()
-            emit(submit(db, state, args.project, args.revision, runner.selection(args.file), prompt, args.request_id))
+            emit(submit(db, state, args.project, args.revision, runner.selection(args.file), prompt, args.request_id,
+                        account=args.account))
+        elif args.action == "accounts":
+            spec = runner.project(state, args.project)
+            require("accounts" in spec, "single_profile_project")
+            emit(accounts.snapshot(db, (args.project, fingerprint(spec)), spec))
         elif args.action == "list":
             emit([dict(r) for r in db.execute(f"SELECT {PUBLIC} FROM tasks ORDER BY rowid DESC LIMIT 50")])
         elif args.action == "status":
@@ -274,6 +313,7 @@ def main():
                     if args.once:
                         return 1 if result and result["status"] in ("failed", "uncertain") else 0
                     if not result:
+                        accounts.refresh_one(db, state, fingerprint)
                         time.sleep(2)
     return 0
 

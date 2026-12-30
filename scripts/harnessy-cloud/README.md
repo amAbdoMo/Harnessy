@@ -6,7 +6,7 @@ The private Linux worker retrieves up to eight allowed files from a pinned GitHu
 
 ## Connect Desktop and Android
 
-Complete the Linux setup below first. Run the matching versions of `cloud.py work` and `gateway.py serve` as separate supervised processes under the same private user with the same state directory. Keep all four Python modules together. The gateway listens on 127.0.0.1 port 8765 by default. Expose only `/harnessy-cloud/v1` through a trusted private HTTPS reverse proxy with a valid certificate. Forward POST and OPTIONS, Authorization and Origin unchanged. Disable redirects, caching and logging of headers and bodies. Limit requests and body sizes at the proxy. Do not expose the raw socket or route it through PC pairing.
+Complete the Linux setup below first. Run the matching versions of `cloud.py work` and `gateway.py serve` as separate supervised processes under the same private user with the same state directory. Keep the Python modules together. The gateway listens on 127.0.0.1 port 8765 by default. Expose only `/harnessy-cloud/v1` through a trusted private HTTPS reverse proxy with a valid certificate. Forward POST and OPTIONS, Authorization and Origin unchanged. Disable redirects, caching and logging of headers and bodies. Limit requests and body sizes at the proxy. Do not expose the raw socket or route it through PC pairing.
 
 Run these commands in a private terminal, replacing demo with the configured project. Each grant prints its token once. Keep tokens in a password manager and give each device its own name. A token can consume provider quota, see the last 50 tasks and review any patch for its project. This is a single-owner service. Use a separate read-only deploy key or GitHub App per project. Project configuration changes invalidate access until you revoke and issue new grants.
 
@@ -42,7 +42,7 @@ Use a dedicated unprivileged account with Python 3.10+, SQLite, recent Git and O
 1. Set `umask 077` and run `mkdir -p -m 700 "$HOME/.local/state/harnessy-cloud"`. Use `--state /absolute/directory` before each subcommand to select a different private directory.
 2. Choose the GitHub App option below or use a separate read-only deploy key for the selected repository. Set the private key mode to 600. Pin GitHub in a dedicated known_hosts file using [GitHub's published host keys](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints). SSH runs noninteractively without an agent. The key can read the repository history. Revoke it after the pilot.
 3. Choose a dedicated, already authenticated VPS Codex home with only the required permissions. Confirm the intended account with `CODEX_HOME=/absolute/profile /absolute/bin/codex login status`. Never copy a desktop profile. The worker clears inherited tokens and passes no SSH settings to Codex. Both programs run as the same OS user, so this is not a sandbox. Restrict provider tools and connected accounts separately. The prompt asks for no tools and the worker rejects reported tool use after the fact.
-4. Save a private `projects.json` inside the state directory. Replace every example value with the operator-approved configuration. Changes to the selected entry invalidate queued requests when fetched. Use a separate project name for each account.
+4. Save a private `projects.json` inside the state directory. Replace every example value with the operator-approved configuration. Changes to the selected entry invalidate queued requests when fetched.
 
 ```json
 {
@@ -56,6 +56,25 @@ Use a dedicated unprivileged account with Python 3.10+, SQLite, recent Git and O
   }
 }
 ```
+
+## Choose Codex accounts for a project
+
+Keep `codex_home` for unchanged single-account behavior. To enable usage tracking and routing, replace that field with an ordered `accounts` list of one to eight profiles. Include only accounts authorized to receive every allowed file and instruction for this project. All devices granted this project can see the aliases and usage and select any listed profile.
+
+```json
+{
+  "accounts": [
+    { "name": "Work1", "codex_home": "/home/worker/profiles/work1" },
+    { "name": "Work2", "codex_home": "/home/worker/profiles/work2" }
+  ]
+}
+```
+
+Create separate private directories with mode 700. Sign in on the VPS once per directory, for example with `CODEX_HOME=/home/worker/profiles/work1 /absolute/bin/codex login --device-auth`. Check the intended workspace before authorizing each sign-in. Use unique aliases of up to 32 letters, digits, underscores or hyphens. Keep directories distinct and never replace credentials during active work. Finish reviews and publications before changing the list or order, then revoke and reissue device grants. Remove a profile from the list to stop offering it.
+
+Choose **Automatic** on Desktop or Android to use the first eligible profile in project order. The worker checks current usage just before dispatch. It skips profiles at or above 95% in any reported window, blocked accounts and profiles without a usable reading. Selecting a name or passing `--account Work2` to `submit` restricts the task to that profile. If none qualify, the task fails before sending files to Codex. Check usage or sign in again and submit a new task when capacity returns. Running tasks stay on their original profile. The worker never redeems reset credits.
+
+The clients display usage and local reset times. Check the timestamp because the serial worker refreshes the display between tasks. Run `python3 cloud.py accounts demo` to request and inspect snapshots with the continuous worker running. Read again after pending checks finish. Display readings are cached for up to a minute before a refresh can be requested. Dispatch always checks again.
 
 ## GitHub App access and draft pull requests
 

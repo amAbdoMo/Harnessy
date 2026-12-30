@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
+import accounts
 import cloud
 import gateway
 import github_app
@@ -143,6 +144,25 @@ class PhaseThree(unittest.TestCase):
         self.assertTrue(pr["draft"])
         self.assertEqual(pr["base"], "main")
         self.assertEqual(self.send("sync", self.limited)["tasks"][0]["pr_number"], 42)
+
+    def test_approved_multi_account_job_publishes_without_running_codex_again(self):
+        del self.spec["codex_home"]
+        self.spec["accounts"] = [
+            dict(name="primary", codex_home=str(self.state/"first")),
+            dict(name="backup", codex_home=str(self.state/"second")),
+        ]
+        self.config.write_text(json.dumps({"gallery": self.spec}))
+        self.token = gateway.grant(self.db, self.state, "gallery", "pilot", publish=True)
+        with patch.object(accounts, "probe", side_effect=[
+            accounts.summarize(dict(primary=dict(usedPercent=95))),
+            accounts.summarize(dict(primary=dict(usedPercent=25))),
+        ]) as probe:
+            task = self.approved()
+            self.assertEqual(self.send("sync")["tasks"][0]["account"], "backup")
+            self.assertEqual(self.work()["status"], "created")
+            self.assertEqual(probe.call_count, 2)
+        self.assertEqual(self.calls[-1][1]["body"], "Reviewed patch SHA-256: " + task["sha"])
+        self.assertEqual(self.send("sync")["tasks"][0]["pr_number"], 42)
 
     def test_refuse_stale_or_revoked_before_writing(self):
         task = self.approved()

@@ -34,6 +34,14 @@ input, select, textarea, form .primary { width: 100%; }
 textarea { resize: vertical; }
 fieldset { min-width: 0; border: 0; margin: 16px 0 0; padding: 0; }
 legend { font-weight: 600; margin-bottom: 6px; }
+#usage { max-height: 224px; overflow: auto; }
+#usage > div { font-size: .86rem; padding: 8px 0; border-top: 1px solid var(--line); }
+#usage > div > span { margin-inline-start: 8px; color: var(--muted); }
+#usage > .unavailable > span { color: light-dark(#914800, #ffc275); }
+#usage small { display: inline; margin-inline-start: 8px; font-size: .8rem; }
+#usage > div > div { display: grid; grid-template-columns: minmax(86px, auto) 1fr auto; gap: 8px; align-items: center; margin-top: 4px; }
+#usage span:last-child:not(:first-child) { color: var(--muted); }
+#usage meter { width: 100%; min-width: 32px; }
 #files { border: 1px solid var(--line); border-radius: 9px; max-height: 190px; overflow: auto; }
 #files label { display: flex; gap: 10px; align-items: center; padding: 8px 12px; margin: 0; font: .92rem/1.5 monospace; cursor: pointer; }
 #files label:has(:checked) { background: light-dark(#e9f6f0, #1b3531); }

@@ -40,10 +40,16 @@ internal fun CloudScreen(goLocal: () -> Unit, vm: CloudViewModel = hiltViewModel
     val scope = rememberCoroutineScope()
     LifecycleStartEffect(vm) {
         val refresh = scope.launch {
+            var idleTicks = 0
             while (true) {
                 delay(5000)
                 val s = vm.state.value
-                if (!s.busy && !s.uncertain && s.error == null && (s.preview == null || s.preview.task.publishing) && s.tasks.any { it.active }) vm.sync()
+                if (s.busy || s.uncertain || s.error != null || (s.preview != null && !s.preview.task.publishing)) continue
+                val active = s.tasks.any { it.active } || s.accounts.any { it.pending }
+                if (active || (s.accounts.isNotEmpty() && ++idleTicks >= 12)) {
+                    idleTicks = 0
+                    vm.sync()
+                }
             }
         }
         onStopOrDispose {
@@ -138,6 +144,7 @@ private fun CloudTasks(state: CloudState, vm: CloudViewModel) {
     val enabled = !state.busy && !state.uncertain
     LazyColumn(contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
+            if (state.accounts.isNotEmpty()) CloudAccounts(state, enabled, vm::choose)
             CloudFiles(state, enabled, vm::select)
             TextButton(vm::resolve, enabled = enabled) {
                 Text(stringResource(R.string.cloud_resolve) + "  " + state.revision.take(12))
@@ -158,8 +165,14 @@ private fun CloudTasks(state: CloudState, vm: CloudViewModel) {
                     Text(task.title, style = MaterialTheme.typography.titleSmall)
                     Text(task.path.replace(",", ", ") + " · " + task.revision.take(12), style = MaterialTheme.typography.bodySmall)
                     Text(DateFormat.getDateTimeInstance().format(Date(task.created * 1000)), style = MaterialTheme.typography.bodySmall)
+                    if (task.account.isNotBlank()) Text(stringResource(R.string.cloud_task_account, task.account),
+                        style = MaterialTheme.typography.bodySmall)
                     Publication(task, state.repository)
-                    if (task.reason.isNotBlank()) Text(task.reason, color = MaterialTheme.colorScheme.error)
+                    if (task.reason.isNotBlank()) Text(when (task.reason) {
+                        "account_unavailable" -> stringResource(R.string.cloud_account_unavailable)
+                        "no_available_account" -> stringResource(R.string.cloud_none_available)
+                        else -> task.reason
+                    }, color = MaterialTheme.colorScheme.error)
                     if (task.cancellable) TextButton({ vm.cancel(task) }, enabled = enabled) { Text(stringResource(R.string.cloud_cancel)) }
                     if (task.status == "ready") OutlinedButton({ vm.preview(task) }, enabled = !state.busy) {
                         Text(stringResource(R.string.cloud_preview))
@@ -168,6 +181,52 @@ private fun CloudTasks(state: CloudState, vm: CloudViewModel) {
             }
         }
     }
+}
+
+@Composable
+internal fun CloudAccounts(state: CloudState, enabled: Boolean, choose: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Text(stringResource(R.string.cloud_account), style = MaterialTheme.typography.labelLarge)
+    Box {
+        OutlinedButton({ expanded = true }, Modifier.fillMaxWidth().testTag("cloud_account"), enabled) {
+            Text(state.account.ifEmpty { stringResource(R.string.cloud_auto) })
+        }
+        DropdownMenu(expanded && enabled, { expanded = false }) {
+            for (name in listOf("") + state.accounts.map { it.name }) {
+                DropdownMenuItem(text = { Text(name.ifEmpty { stringResource(R.string.cloud_auto) }) },
+                    onClick = { expanded = false; choose(name) })
+            }
+        }
+    }
+    Text(stringResource(if (state.account.isEmpty()) R.string.cloud_route else R.string.cloud_pin, state.threshold),
+        style = MaterialTheme.typography.bodySmall)
+    for (profile in state.accounts) {
+        val status = when {
+            profile.pending -> R.string.cloud_checking
+            profile.windows.isEmpty() -> R.string.cloud_no_usage
+            !profile.available -> R.string.cloud_blocked
+            else -> null
+        }
+        Text(profile.name + (status?.let { " · " + stringResource(it) } ?: ""),
+            Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge)
+        for (window in profile.windows) {
+            val duration = when {
+                window.minutes <= 0 -> stringResource(R.string.cloud_window)
+                window.minutes % 1440 == 0 -> stringResource(R.string.cloud_days, window.minutes / 1440)
+                window.minutes % 60 == 0 -> stringResource(R.string.cloud_hours, window.minutes / 60)
+                else -> stringResource(R.string.cloud_minutes, window.minutes)
+            }
+            val reset = if (window.reset > 0) stringResource(R.string.cloud_resets,
+                DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(window.reset * 1000))) else ""
+            Text(stringResource(R.string.cloud_used, duration, window.used) + reset,
+                style = MaterialTheme.typography.bodySmall)
+            LinearProgressIndicator(progress = { window.used / 100f }, modifier = Modifier.fillMaxWidth())
+        }
+        if (profile.checked > 0) Text(stringResource(R.string.cloud_checked,
+            DateFormat.getTimeInstance().format(Date(profile.checked * 1000))),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Spacer(Modifier.height(12.dp))
 }
 
 @Composable

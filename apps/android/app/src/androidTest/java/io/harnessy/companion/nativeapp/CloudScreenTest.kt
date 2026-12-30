@@ -25,6 +25,21 @@ class CloudScreenTest {
         compose.onNodeWithTag("cloud_connect").assertIsNotEnabled()
     }
 
+    @Test fun usageAndAccountSelection() {
+        val response = org.json.JSONObject("""{"accounts":[{"name":"work","checked":123,"pending":false,
+            "available":true,"windows":[{"used":42,"minutes":300,"reset":2000000000}]}]}""")
+        val state = mutableStateOf(CloudState(accounts = cloudAccounts(response)))
+        compose.setContent {
+            androidx.compose.foundation.layout.Column {
+                CloudAccounts(state.value, true) { state.value = state.value.choose(it) }
+            }
+        }
+        compose.onNodeWithText("42%", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("cloud_account").performClick()
+        compose.onNode(hasText("work") and hasClickAction()).performClick()
+        compose.runOnIdle { assertEquals("work", state.value.account) }
+    }
+
     @Test fun multiFileSelectionEnforcesTheLimit() {
         val state = mutableStateOf(CloudState(files = listOf("a.js", "b.js", "c.js"), limit = 2))
         compose.setContent {

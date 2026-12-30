@@ -43,7 +43,8 @@ def project(state, name, path=None):
     """Keep repository, SSH and account selection under local operator control."""
     config = json.loads((state / "projects.json").read_bytes())
     spec = config.get(name) if isinstance(config, dict) else None
-    fields = {"repository", "files", "codex", "codex_home"}
+    profiles = isinstance(spec, dict) and "accounts" in spec
+    fields = {"repository", "files", "codex", "accounts" if profiles else "codex_home"}
     require(isinstance(spec, dict) and set(spec) in (fields | {"deploy_key", "known_hosts"},
                                                    fields | {"github_app"}), "invalid_project")
     files = spec["files"]
@@ -60,7 +61,20 @@ def project(state, name, path=None):
     require(isinstance(spec["repository"], str) and re.fullmatch(
         r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9._-]*", spec["repository"]
     ), "invalid_repository")
-    paths = [spec["codex_home"], spec["codex"]]
+    paths = [spec["codex"]]
+    if profiles:
+        accounts = spec["accounts"]
+        require(isinstance(accounts, list) and 1 <= len(accounts) <= 8, "invalid_accounts")
+        names = set()
+        for account in accounts:
+            require(isinstance(account, dict) and set(account) == {"name", "codex_home"}
+                    and isinstance(account["name"], str)
+                    and re.fullmatch(r"[A-Za-z0-9_-]{1,32}", account["name"])
+                    and account["name"].lower() not in names, "invalid_account")
+            names.add(account["name"].lower())
+            paths.append(account["codex_home"])
+    else:
+        paths.append(spec["codex_home"])
     if "github_app" in spec:
         app = spec["github_app"]
         require(isinstance(app, dict) and set(app) == {"client_id", "installation_id", "repository_id",
@@ -74,14 +88,28 @@ def project(state, name, path=None):
     for value in paths:
         require(isinstance(value, str) and Path(value).is_absolute()
                 and not any(c in value for c in "\x00\r\n%"), "invalid_operator_path")
+    if profiles:
+        homes = [Path(a["codex_home"]).resolve() for a in accounts]
+        require(len(set(homes)) == len(homes) and not any(
+            parent in homes for home in homes for parent in home.parents), "overlapping_accounts")
     return spec
 
 
 def environment(home):
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "LANG": "C.UTF-8"}
     if os.name == "nt":
-        env["SystemRoot"] = os.environ["SystemRoot"]
+        env.update(SystemRoot=os.environ["SystemRoot"], TEMP=str(home), TMP=str(home))
     return env
+
+
+def stop_process(child):
+    try:
+        if os.name == "posix":
+            os.killpg(child.pid, signal.SIGKILL)
+        else:
+            child.kill()
+    except ProcessLookupError:
+        pass
 
 
 def command(argv, cwd, env, stage, data=b"", timeout=45, limit=MAX_OUTPUT, on_start=None):
@@ -91,20 +119,11 @@ def command(argv, cwd, env, stage, data=b"", timeout=45, limit=MAX_OUTPUT, on_st
         source.seek(0)
         with subprocess.Popen(argv, cwd=cwd, env=env, stdin=source, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, start_new_session=os.name == "posix") as child:
-            def stop():
-                try:
-                    if os.name == "posix":
-                        os.killpg(child.pid, signal.SIGKILL)
-                    else:
-                        child.kill()
-                except ProcessLookupError:
-                    pass  # Exited between the timeout and signal.
-
             expired = threading.Event()
 
             def expire():
                 expired.set()
-                stop()
+                stop_process(child)
 
             timer = threading.Timer(timeout, expire)
             timer.start()
@@ -118,10 +137,10 @@ def command(argv, cwd, env, stage, data=b"", timeout=45, limit=MAX_OUTPUT, on_st
                     output = first
                 output += child.stdout.read(limit + 1 - len(output))
                 if len(output) > limit:
-                    stop()
+                    stop_process(child)
                 code = child.wait()
             except BaseException:
-                stop()
+                stop_process(child)
                 raise
             finally:
                 timer.cancel()

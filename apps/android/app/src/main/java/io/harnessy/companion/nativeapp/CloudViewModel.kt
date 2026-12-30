@@ -42,7 +42,7 @@ internal fun cloudInvitation(raw: String?): Pair<String, String>? {
 internal data class CloudTask(
     val id: String, val title: String, val path: String, val revision: String, val status: String,
     val decision: String, val sha: String, val reason: String, val created: Long,
-    val publication: String = "", val prNumber: Int = 0, val prError: String = "",
+    val account: String = "", val publication: String = "", val prNumber: Int = 0, val prError: String = "",
 ) {
     val publishing get() = publication == "pending" || publication == "publishing"
     val active get() = publishing || status in setOf("queued", "fetching", "requesting", "verifying")
@@ -51,12 +51,38 @@ internal data class CloudTask(
 
 internal data class CloudPreview(val task: CloudTask, val patch: String, val decision: String)
 
+internal data class CloudWindow(val used: Int, val minutes: Int, val reset: Long)
+
+internal data class CloudAccount(
+    val name: String, val checked: Long, val pending: Boolean, val available: Boolean, val windows: List<CloudWindow>,
+)
+
+internal fun cloudAccounts(json: JSONObject): List<CloudAccount> {
+    val profiles = json.optJSONArray("accounts") ?: return emptyList()
+    require(profiles.length() in 1..8)
+    return List(profiles.length()) { i ->
+        val profile = profiles.getJSONObject(i)
+        val windows = profile.optJSONArray("windows")
+        CloudAccount(profile.getString("name"), profile.getLong("checked"), profile.getBoolean("pending"),
+            profile.optBoolean("available"), List(windows?.length() ?: 0) { j ->
+                val limit = requireNotNull(windows).getJSONObject(j)
+                CloudWindow(limit.getInt("used"), limit.optInt("minutes"), limit.optLong("reset"))
+            })
+    }
+}
+
 internal data class CloudState(
     val repository: String = "", val files: List<String> = emptyList(), val tasks: List<CloudTask> = emptyList(),
     val revision: String = "", val selected: List<String> = emptyList(), val draft: String = "", val busy: Boolean = false,
     val error: Int? = null, val preview: CloudPreview? = null, val uncertain: Boolean = false,
+    val accounts: List<CloudAccount> = emptyList(), val account: String = "", val threshold: Int = 95,
     val sending: Boolean = false, val limit: Int = 1, val canPublish: Boolean = false,
 ) {
+    fun choose(name: String): CloudState =
+        if (busy || (name.isNotEmpty() && accounts.none { it.name == name })) this else copy(account = name)
+
+    fun submissionKey() = selected + listOf(draft, revision, account)
+
     fun toggle(path: String): CloudState {
         if (busy || path !in files) return this
         return when {
@@ -148,6 +174,7 @@ internal class CloudViewModel @Inject constructor(private val transport: CloudTr
         data.value = CloudState()
     }
 
+    fun choose(name: String) { data.value = data.value.choose(name) }
     fun select(path: String) { data.value = data.value.toggle(path) }
     fun edit(value: String) { if (value.toByteArray().size <= 4096) data.value = data.value.copy(draft = value) }
     fun closePreview() { data.value = data.value.copy(preview = null) }
@@ -185,12 +212,15 @@ internal class CloudViewModel @Inject constructor(private val transport: CloudTr
             CloudTask(row.getString("id"), row.getString("title"), row.getString("path"),
                 row.getString("revision"), row.getString("status"), optional("decision"),
                 optional("patch_sha256"), optional("reason"), row.getLong("created"),
-                optional("publication"), row.optInt("pr_number"), optional("pr_error"))
+                optional("account").ifEmpty { optional("requested") }, optional("publication"), row.optInt("pr_number"), optional("pr_error"))
         }
+        val profiles = cloudAccounts(json)
         val old = data.value
+        require(old.account.isEmpty() || profiles.any { it.name == old.account })
         val limit = json.optInt("max_files", 1).coerceIn(1, 8)
         data.value = old.copy(repository = json.getString("repository"), files = files, tasks = tasks,
             selected = if (old.repository.isEmpty()) files.take(1) else old.selected.filter { it in files }.take(limit),
+            accounts = profiles, threshold = json.optInt("threshold", 95),
             limit = limit, canPublish = json.optBoolean("can_publish"), uncertain = false,
             preview = old.preview?.let { p -> tasks.find { it.id == p.task.id && it.sha == p.task.sha }
                 ?.let { CloudPreview(it, p.patch, it.decision) } })
@@ -204,11 +234,12 @@ internal class CloudViewModel @Inject constructor(private val transport: CloudTr
     fun submit() {
         val s = data.value
         if (s.draft.isBlank() || s.selected.size !in 1..s.limit || !s.files.containsAll(s.selected) || !Regex("[0-9a-f]{40}").matches(s.revision)) return
-        val fields = s.selected + listOf(s.draft, s.revision)
+        val fields = s.submissionKey()
         val key = pending?.takeIf { it.first == fields }?.second ?: UUID.randomUUID().toString().replace("-", "")
         pending = fields to key
         send("submit", JSONObject().put("request", key)
             .put("instruction", s.draft).put("revision", s.revision).apply {
+                if (s.account.isNotEmpty()) put("account", s.account)
                 if (s.selected.size == 1) put("path", s.selected.single())
                 else put("paths", org.json.JSONArray(s.selected))
             }, true) {

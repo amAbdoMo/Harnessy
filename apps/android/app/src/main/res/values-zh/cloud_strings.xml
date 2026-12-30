@@ -47,4 +47,21 @@
     <string name="cloud_publishing">正在创建草稿…</string>
     <string name="cloud_pr_failed">无法准备草稿 · %1$s</string>
     <string name="cloud_pr_unknown">发布结果未知，请先在 GitHub 检查 %1$s。</string>
+    <string name="cloud_account">Codex 账号</string>
+    <string name="cloud_task_account">Codex 账号 · %1$s</string>
+    <string name="cloud_auto">自动选择</string>
+    <string name="cloud_route">按顺序选择用量低于 %1$d%% 的可用账号</string>
+    <string name="cloud_pin">仅使用此账号。达到 %1$d%% 时停止</string>
+    <string name="cloud_checking">正在检查用量…</string>
+    <string name="cloud_no_usage">无法获取用量</string>
+    <string name="cloud_blocked">不可用</string>
+    <string name="cloud_checked">检查时间 %1$s</string>
+    <string name="cloud_used">%1$s · 已使用 %2$d%%</string>
+    <string name="cloud_resets">" · 重置时间 %1$s"</string>
+    <string name="cloud_window">配额</string>
+    <string name="cloud_hours">%1$d 小时</string>
+    <string name="cloud_days">%1$d 天</string>
+    <string name="cloud_minutes">%1$d 分钟</string>
+    <string name="cloud_none_available">没有用量符合条件的账号。请检查用量和登录状态。</string>
+    <string name="cloud_account_unavailable">所选账号不可用。请检查用量或登录状态。</string>
 </resources>

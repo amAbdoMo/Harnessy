@@ -47,6 +47,19 @@ const labels = {
   prUnknown: ['Check GitHub before taking further action. Publication outcome unknown.', '发布结果未知，请先查看 GitHub。'],
   prFailed: ['Could not prepare draft', '无法准备草稿'],
   expired: ['Invitation expired or already used. Request a new code.', '邀请码已过期或已使用，请申请新码。'],
+  account: ['Codex account', 'Codex 账号'],
+  auto: ['Automatic', '自动选择'],
+  route: ['Use the first available account below', '按顺序选择用量低于以下阈值的可用账号'],
+  pin: ['Use this account only. Stop at', '仅使用此账号。达到以下阈值时停止'],
+  checking: ['Checking usage…', '正在检查用量…'],
+  unavailable: ['Usage unavailable', '无法获取用量'],
+  blocked: ['Unavailable', '不可用'],
+  checked: ['Checked', '检查时间'],
+  used: ['used', '已使用'],
+  resets: ['Resets', '重置时间'],
+  window: ['Quota', '配额'],
+  no_available_account: ['No account has verified capacity. Check usage and sign-in.', '没有用量符合条件的账号。请检查用量和登录状态。'],
+  account_unavailable: ['Selected account unavailable. Check its usage or sign-in.', '所选账号不可用。请检查用量或登录状态。'],
   newtask: ['New task', '新任务'],
 }
 const language = new URL(location.href).searchParams.get('lang') === 'zh-CN' ? 1 : 0
@@ -56,6 +69,7 @@ const get = selector => document.querySelector(selector)
 for (const node of document.querySelectorAll('[data-label]')) node.textContent = text(node.dataset.label)
 
 let repository
+let threshold
 let canPublish = false
 let maxFiles = 1
 const selectedFiles = () => Array.from(document.querySelectorAll('#files input:checked'), node => node.value)
@@ -146,7 +160,9 @@ async function run(operation, mutation = false) {
       mutation = false
       await sync()
     }
-    if (active && (!preview || publishing(preview.task)) && !uncertain) timer = setTimeout(() => run(sync), 5000)
+    if ((active || threshold) && (!preview || publishing(preview.task)) && !uncertain) {
+      timer = setTimeout(() => run(sync), active ? 5000 : 60000)
+    }
   } catch (error) {
     if (get('#connected').hidden) token = undefined
     if (mutation && !(error instanceof Refused)) uncertain = true
@@ -164,13 +180,66 @@ function element(tag, content) {
   return node
 }
 
+function routingHint() {
+  get('#routing').textContent = text(get('#account').value ? 'pin' : 'route') + ' ' + threshold + '%'
+}
+
+get('#account').onchange = routingHint
+
+function windowLabel(minutes) {
+  if (!minutes) return text('window')
+  const [value, unit] = minutes % 1440 === 0 ? [minutes / 1440, 'day']
+    : minutes % 60 === 0 ? [minutes / 60, 'hour'] : [minutes, 'minute']
+  return new Intl.NumberFormat(document.documentElement.lang, { style: 'unit', unit, unitDisplay: 'narrow' }).format(value)
+}
+
+function usageRow(profile) {
+  const row = element('div', '')
+  row.append(element('strong', profile.name))
+  const status = profile.pending ? 'checking' : !profile.windows?.length ? 'unavailable' : !profile.available ? 'blocked' : ''
+  if (status) row.append(element('span', text(status)))
+  if (!profile.pending && !profile.available) row.className = 'unavailable'
+  if (profile.checked) row.append(element('small', text('checked') + ' ' + new Date(profile.checked * 1000).toLocaleTimeString(document.documentElement.lang)))
+  for (const { used, minutes, reset } of profile.windows || []) {
+    const label = windowLabel(minutes) + ' · ' + used + '% ' + text('used')
+    const line = element('div', '')
+    line.append(element('span', label))
+    const bar = document.createElement('meter')
+    bar.max = 100
+    bar.high = threshold - 1
+    bar.optimum = 0
+    bar.value = used
+    bar.setAttribute('aria-label', label)
+    line.append(bar)
+    if (reset) line.append(element('span', text('resets') + ' ' + new Date(reset * 1000).toLocaleString(document.documentElement.lang,
+      { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })))
+    row.append(line)
+  }
+  return row
+}
+
+function renderAccounts(data) {
+  const profiles = data.accounts || []
+  get('#profiles').hidden = !profiles.length
+  threshold = profiles.length ? data.threshold : undefined
+  const select = get('#account')
+  if (!profiles.length) return
+  if (!select.options.length) {
+    select.add(new Option(text('auto'), ''))
+    for (const { name } of profiles) select.add(new Option(name, name))
+  }
+  routingHint()
+  get('#usage').replaceChildren(...profiles.map(usageRow))
+}
+
 function taskRow(task) {
   const row = document.createElement('div')
   const status = task.decision === 'rejected' ? 'declined' : task.decision || task.status
   row.append(element('b', text(status)), element('strong', task.title),
-    element('small', task.path.split(',').join(', ') + ' · ' + task.revision.slice(0, 12) + ' · ' + new Date(task.created * 1000).toLocaleString()))
+    element('small', task.path.split(',').join(', ') + ' · ' + task.revision.slice(0, 12) + ' · ' + new Date(task.created * 1000).toLocaleString(document.documentElement.lang)))
+  if (task.account || task.requested) row.append(element('small', text('account') + ' · ' + (task.account || task.requested)))
   if (task.publication) row.append(element('small', publicationLabel(task)))
-  if (task.reason) row.append(element('small', task.reason))
+  if (task.reason) row.append(element('small', text(task.reason)))
   if (['queued', 'fetching'].includes(task.status)) {
     const cancel = element('button', text('cancel'))
     cancel.className = 'cancel'
@@ -215,6 +284,7 @@ async function sync() {
   repository = data.repository
   canPublish = data.can_publish === true
   maxFiles = Math.min(data.max_files || 1, 8)
+  renderAccounts(data)
   const rows = data.tasks.map(taskRow)
   if (rows.length === 0) rows.push(element('p', text('empty')))
   get('#tasks').replaceChildren(...rows)
@@ -237,7 +307,7 @@ async function sync() {
     const task = data.tasks.find(item => item.id === preview.id && item.patch_sha256 === preview.sha)
     showPreview(task && { ...preview, task, decision: task.decision })
   }
-  active = data.tasks.some(task => publishing(task) || ['queued', 'fetching', 'requesting', 'verifying'].includes(task.status))
+  active = data.accounts?.some(profile => profile.pending) || data.tasks.some(task => publishing(task) || ['queued', 'fetching', 'requesting', 'verifying'].includes(task.status))
   get('#login').hidden = true
   get('#disconnect').hidden = get('#connected').hidden = false
   uncertain = false
@@ -287,6 +357,7 @@ get('#compose').onsubmit = event => {
   void run(async () => {
     const paths = selectedFiles()
     const fields = { revision, instruction: get('#draft').value, ...(paths.length === 1 ? { path: paths[0] } : { paths }) }
+    if (get('#account').value) fields.account = get('#account').value
     const key = JSON.stringify(fields)
     if (pending?.key !== key) pending = { key, id: crypto.randomUUID().replaceAll('-', '') }
     const result = await post('submit', { ...fields, request: pending.id })

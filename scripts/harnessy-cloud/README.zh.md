@@ -6,7 +6,7 @@
 
 ## 连接桌面端和 Android
 
-先完成下方 Linux 配置。将四个 Python 模块放在一起，在同一私有账户和状态目录下分别托管同版本的 `cloud.py work` 与 `gateway.py serve` 进程。网关默认监听 127.0.0.1 的 8765 端口。使用证书有效、可信的私有 HTTPS 反向代理，仅开放 `/harnessy-cloud/v1`。原样转发 POST、OPTIONS、Authorization 和 Origin。禁用重定向、缓存、请求头与正文日志，并在代理限制请求频率与大小。不要直接开放端口或借用电脑配对通道。
+先完成下方 Linux 配置。将各 Python 模块放在一起，在同一私有账户和状态目录下分别托管同版本的 `cloud.py work` 与 `gateway.py serve` 进程。网关默认监听 127.0.0.1 的 8765 端口。使用证书有效、可信的私有 HTTPS 反向代理，仅开放 `/harnessy-cloud/v1`。原样转发 POST、OPTIONS、Authorization 和 Origin。禁用重定向、缓存、请求头与正文日志，并在代理限制请求频率与大小。不要直接开放端口或借用电脑配对通道。
 
 在私有终端执行以下命令，将 demo 换成已配置的项目名。每次授权仅显示一次令牌，请存入密码管理器并为每台设备单独命名。令牌可消耗模型额度、查看该项目最近 50 个任务并审核该项目任一补丁。此服务仅供单一所有者使用。每个项目使用独立的只读部署密钥或 GitHub App。修改项目配置后须撤销并重新授权。
 
@@ -42,7 +42,7 @@ python3 -B -m unittest discover -s scripts/harnessy-cloud -v
 1. 设置 `umask 077`，然后运行 `mkdir -p -m 700 "$HOME/.local/state/harnessy-cloud"`。如需指定其他私有目录，在每条子命令前加上 `--state /absolute/directory`。
 2. 使用下方 GitHub App 方案，或为目标仓库单独配置只读部署密钥。将私钥权限设为 600。根据 [GitHub 公布的主机密钥](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints)，在专用的 known_hosts 文件中固定 GitHub 的主机密钥。SSH 以非交互方式运行，不使用 SSH 代理。此密钥可以读取仓库历史记录。试运行结束后请撤销密钥。
 3. 在 VPS 上选择已登录且仅具备必要权限的专用 Codex 主目录。用 `CODEX_HOME=/absolute/profile /absolute/bin/codex login status` 确认账号。切勿复制桌面端的配置目录。工作进程会清除继承的令牌，也不会将 SSH 设置传给 Codex。两个程序以同一系统用户身份运行，因此不具备沙箱隔离能力。请另行限制提供方可用的工具和关联账号。提示词要求禁用工具，工作进程只能在事后检测并拒绝报告了工具调用的结果。
-4. 将私有的 `projects.json` 保存在状态目录中。将所有示例值替换为操作员批准的配置。读取文件时，如果所选配置项已更改，排队中的请求将失效。每个账号使用不同的项目名。
+4. 将私有的 `projects.json` 保存在状态目录中。将所有示例值替换为操作员批准的配置。读取文件时，如果所选配置项已更改，排队中的请求将失效。
 
 ```json
 {
@@ -56,6 +56,25 @@ python3 -B -m unittest discover -s scripts/harnessy-cloud -v
   }
 }
 ```
+
+## 为项目选择 Codex 账号
+
+保留 `codex_home` 即可沿用单账号行为。如需跟踪用量和分配任务，请将该字段替换为按优先级排列的 `accounts` 列表，包含一至八个配置。只添加有权接收此项目所有允许文件和指令的账号。获得该项目授权的所有设备均可查看别名和用量，并选择列表中的任一账号。
+
+```json
+{
+  "accounts": [
+    { "name": "Work1", "codex_home": "/home/worker/profiles/work1" },
+    { "name": "Work2", "codex_home": "/home/worker/profiles/work2" }
+  ]
+}
+```
+
+为各账号分别创建权限为 700 的私有目录。在 VPS 上为每个目录登录一次，例如运行 `CODEX_HOME=/home/worker/profiles/work1 /absolute/bin/codex login --device-auth`。每次授权登录前请核对工作区。别名必须唯一，最多 32 个英文字母、数字、下划线或连字符。各目录应相互独立，任务执行期间切勿更换凭据。更改列表或顺序前，请完成审核和发布，然后撤销并重新签发设备授权。从列表移除配置即可停止提供该账号。
+
+在桌面端或 Android 端选择**自动选择**，即可按项目顺序使用首个符合条件的账号。工作进程在派发前检查当前用量。任何已报告周期的用量达到或超过 95%、账号受限或无法读取有效用量时，将跳过该账号。选择账号名称或向 `submit` 传入 `--account Work2` 可限定任务只使用该账号。如果没有符合条件的账号，任务将在向 Codex 发送文件前失败。请检查用量或重新登录，并在额度恢复后提交新任务。运行中的任务始终使用原账号。工作进程不会兑换重置额度。
+
+客户端显示用量和当地时间的重置时间。串行工作进程在任务之间刷新显示数据，请查看检查时间。持续运行工作进程时，可执行 `python3 cloud.py accounts demo` 请求并查看快照。待检查完成后再次读取。显示数据缓存最多一分钟后即可请求刷新。每次派发前都会重新检查。
 
 ## GitHub App 与草稿拉取请求
 

@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Choose **Harnessy Cloud** in the application menu to submit multi-file tasks, review patches and create draft pull requests with permission through a [private gateway](../../scripts/harnessy-cloud/README.md). Choose **Local** to return to your existing workspace. Cloud sign-in is separate from local chats.
+Choose **Harnessy Cloud** in the application menu to choose a configured Codex account, check usage, submit multi-file tasks, review patches and create draft pull requests with permission through a [private gateway](../../scripts/harnessy-cloud/README.md). Choose **Local** to return to your existing workspace. Cloud sign-in is separate from local chats.
 
 Harnessy's native shell does not submit product analytics or subscribe to analytics policy. Startup, account changes, and update installation do not depend on analytics intake.
 

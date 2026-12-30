@@ -14,6 +14,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import accounts
 import cloud
 import runner
 from runner import Rejected, digest, require
@@ -94,8 +95,9 @@ def authorize(db, state, header):
 def tasks(db, scope, task_id=None):
     query = """SELECT id, path, revision, status, updated, created, reason, patch_sha256,
                substr(instruction,1,120) AS title, decision, device,
-               p.phase AS publication,p.number AS pr_number,p.error AS pr_error
+               a.requested,a.selected AS account,p.phase AS publication,p.number AS pr_number,p.error AS pr_error
                FROM tasks LEFT JOIN reviews r ON r.task=id AND r.sha=patch_sha256
+               LEFT JOIN task_accounts a ON a.task=id
                LEFT JOIN publications p ON p.task=id AND p.sha=patch_sha256
                WHERE project=? AND config_hash=?"""
     if task_id is not None:
@@ -116,14 +118,20 @@ def dispatch(db, state, header, body):
         require("," not in body["path"], "invalid_selection")
     require(isinstance(body, dict) and all(isinstance(v, str) for v in body.values()), "invalid_body")
     action = body.get("action")
-    require(action in FIELDS and set(body) == {"action", *FIELDS[action]}, "invalid_action")
+    fields = set(body)
+    account = ""
+    if action == "submit" and "account" in body:
+        fields.remove("account")
+        account = body["account"]
+    require(action in FIELDS and fields == {"action", *FIELDS[action]}, "invalid_action")
     project = device["project"]
     scope = (project, device["config_hash"])
     now = int(time.time())
     if action == "sync":
         can_publish = db.execute("SELECT 1 FROM publishers WHERE device=?", (device["name"],)).fetchone()
         return dict(repository=spec["repository"], files=spec["files"], tasks=tasks(db, scope),
-                    max_files=runner.MAX_FILES, can_publish=bool(can_publish))
+                    max_files=runner.MAX_FILES, can_publish=bool(can_publish),
+                    **(accounts.snapshot(db, scope, spec) if "accounts" in spec else {}))
     if action == "head":
         try:
             with tempfile.TemporaryDirectory(dir=state) as tmp:
@@ -142,7 +150,7 @@ def dispatch(db, state, header, body):
                 or db.execute("SELECT 1 FROM tasks WHERE request_id=?", (key,)).fetchone(),
                 "refresh_revision")
         job = cloud.submit(db, state, project, body["revision"], body["path"], body["instruction"],
-                           key, expected_config=device["config_hash"])
+                           key, expected_config=device["config_hash"], account=account)
         return dict(id=job["id"])
     task_id = body["id"]
     rows = tasks(db, scope, task_id)

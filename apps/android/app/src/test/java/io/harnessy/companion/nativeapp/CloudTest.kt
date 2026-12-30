@@ -28,6 +28,15 @@ class CloudTest {
         assertEquals(listOf("b"), state.copy(limit = 1).toggle("a").toggle("b").selected)
     }
 
+    @Test fun pinsAreScopedAndChangeTheSubmissionKey() {
+        val state = CloudState(accounts = listOf(CloudAccount("work", 0, true, false, emptyList())))
+        assertEquals(state, state.choose("unknown"))
+        val pinned = state.choose("work")
+        assertNotEquals(state.submissionKey(), pinned.submissionKey())
+        assertEquals("work", pinned.copy(busy = true).choose("").account)
+        assertEquals(state, pinned.choose(""))
+    }
+
     @Test fun cancellationEndsAtDispatch() {
         val task = CloudTask("task", "test", "file", "rev", "queued", "", "", "", 0)
         for (phase in listOf("queued", "fetching", "requesting", "verifying", "ready", "uncertain", "failed", "cancelled")) {
