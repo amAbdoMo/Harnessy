@@ -139,6 +139,26 @@ class QueueTest(unittest.TestCase):
         self.cli("forget", task["id"])
         self.assertEqual(db.execute("SELECT COUNT(*) FROM reviews").fetchone()[0], 0)
 
+    def test_multiple_files_share_one_pinned_fetch(self):
+        other = "lib/second.js"
+        (self.repo / other).write_bytes(SOURCE)
+        self.git("add", other)
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "commit", "-m", "two files")
+        rev = self.git("rev-parse", "HEAD").decode().strip()
+        self.spec["files"].append(other)
+        self.config.write_text(json.dumps({"gallery": self.spec}))
+        task = self.cli("submit", "--project", "gallery", "--revision", rev, "--file", FILE,
+                        "--file", other, "--request-id", "both", data=b"change both")
+        self.assertEqual(task["path"], FILE + "," + other)
+        combined = DIFF + DIFF.replace(FILE.encode(), other.encode())
+        script = PROVIDER.replace("fields['source'].encode()==SOURCE",
+                                  "fields['files']=={p:SOURCE.decode() for p in ('lib/hello.js','lib/second.js')}")
+        self.provider.write_text(f"SOURCE={SOURCE!r}\nSESSION={SESSION!r}\nDIFF={combined!r}\n" + script)
+        self.assertEqual(self.cli("work", "--once")["status"], "ready")
+        self.assertEqual(self.cli("patch", task["id"]), combined)
+        self.assertEqual((self.home / "calls").read_text().splitlines(), ["call"])
+
     def test_cli_delivers_only_reversible_patch(self):
         args = ["submit", "--project", "gallery", "--revision", self.rev, "--file", FILE, "--request-id", "r1"]
         task = self.cli(*args, data=b"private instruction")
@@ -186,7 +206,7 @@ class QueueTest(unittest.TestCase):
 
         def cancel_fetch(*args):
             cloud.cancel(self.db, other)
-            return SOURCE
+            return {FILE: SOURCE}
 
         with patch.object(runner, "fetch", side_effect=cancel_fetch), patch.object(runner, "request") as request:
             self.assertEqual(cloud.next_task(self.db, self.state)["status"], "cancelled")
@@ -252,7 +272,7 @@ class QueueTest(unittest.TestCase):
                 cloud.cancel(self.db, task)
             raise KeyboardInterrupt()
 
-        with patch.object(runner, "fetch", return_value=SOURCE), patch.object(runner, "request", interrupt):
+        with patch.object(runner, "fetch", return_value={FILE: SOURCE}), patch.object(runner, "request", interrupt):
             with self.assertRaises(KeyboardInterrupt):
                 cloud.next_task(self.db, self.state)
         self.assertEqual(self.cli("work", "--once"), {"status": "idle"})

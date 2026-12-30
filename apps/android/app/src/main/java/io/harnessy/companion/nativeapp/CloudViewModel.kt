@@ -31,11 +31,21 @@ internal fun cloudEndpoint(origin: String): HttpUrl? {
     return url.newBuilder().encodedPath("/harnessy-cloud/v1").build()
 }
 
+internal fun cloudInvitation(raw: String?): Pair<String, String>? {
+    if (raw == null || raw.length > 330) return null
+    val fields = raw.split('|')
+    if (fields.size != 3 || fields[0] != "harnessy-cloud:v1" || fields[1].length > 256 ||
+        cloudEndpoint(fields[1]) == null || !Regex("hi_[A-Za-z0-9_-]{43}").matches(fields[2])) return null
+    return fields[1] to fields[2]
+}
+
 internal data class CloudTask(
     val id: String, val title: String, val path: String, val revision: String, val status: String,
     val decision: String, val sha: String, val reason: String, val created: Long,
+    val publication: String = "", val prNumber: Int = 0, val prError: String = "",
 ) {
-    val active get() = status in setOf("queued", "fetching", "requesting", "verifying")
+    val publishing get() = publication == "pending" || publication == "publishing"
+    val active get() = publishing || status in setOf("queued", "fetching", "requesting", "verifying")
     val cancellable get() = status == "queued" || status == "fetching"
 }
 
@@ -43,10 +53,20 @@ internal data class CloudPreview(val task: CloudTask, val patch: String, val dec
 
 internal data class CloudState(
     val repository: String = "", val files: List<String> = emptyList(), val tasks: List<CloudTask> = emptyList(),
-    val revision: String = "", val path: String = "", val draft: String = "", val busy: Boolean = false,
+    val revision: String = "", val selected: List<String> = emptyList(), val draft: String = "", val busy: Boolean = false,
     val error: Int? = null, val preview: CloudPreview? = null, val uncertain: Boolean = false,
-    val sending: Boolean = false,
-)
+    val sending: Boolean = false, val limit: Int = 1, val canPublish: Boolean = false,
+) {
+    fun toggle(path: String): CloudState {
+        if (busy || path !in files) return this
+        return when {
+            limit == 1 -> copy(selected = listOf(path))
+            path in selected -> copy(selected = selected - path)
+            selected.size < limit -> copy(selected = files.filter { it == path || it in selected })
+            else -> this
+        }
+    }
+}
 
 private class ApiError(val label: Int) : IOException()
 
@@ -65,7 +85,8 @@ internal class CloudTransport @Inject constructor() {
             override fun onResponse(call: Call, response: Response) {
                 val parsed = runCatching {
                     response.use {
-                        if (it.code == 401) throw ApiError(R.string.cloud_auth)
+                        if (it.code == 401) throw ApiError(
+                            if (token.startsWith("hi_")) R.string.cloud_expired else R.string.cloud_auth)
                         val source = requireNotNull(it.body).source()
                         require(!source.request(524289))
                         val json = JSONObject(source.readUtf8())
@@ -97,12 +118,19 @@ internal class CloudViewModel @Inject constructor(private val transport: CloudTr
 
     fun connect(url: String, token: String) {
         val endpoint = cloudEndpoint(url.trim())
-        if (endpoint == null || !Regex("hc_[a-zA-Z0-9_-]{43}").matches(token.trim())) {
+        if (endpoint == null || !Regex("h[ci]_[a-zA-Z0-9_-]{43}").matches(token.trim())) {
             data.value = CloudState(error = R.string.cloud_auth)
             return
         }
         credentials = endpoint to token.trim()
-        sync()
+        if (token.trim().startsWith("hi_")) {
+            send("redeem") {
+                val secret = it.getString("token")
+                require(Regex("hc_[a-zA-Z0-9_-]{43}").matches(secret))
+                credentials = endpoint to secret
+                sync()
+            }
+        } else sync()
     }
 
     fun stop() {
@@ -120,7 +148,7 @@ internal class CloudViewModel @Inject constructor(private val transport: CloudTr
         data.value = CloudState()
     }
 
-    fun select(path: String) { data.value = data.value.copy(path = path) }
+    fun select(path: String) { data.value = data.value.toggle(path) }
     fun edit(value: String) { if (value.toByteArray().size <= 4096) data.value = data.value.copy(draft = value) }
     fun closePreview() { data.value = data.value.copy(preview = null) }
 
@@ -140,7 +168,7 @@ internal class CloudViewModel @Inject constructor(private val transport: CloudTr
                 throw cancelled
             } catch (e: Exception) {
                 mutating = false
-                if (action == "sync" && data.value.repository.isEmpty()) credentials = null
+                if (data.value.repository.isEmpty()) credentials = null
                 data.value = data.value.copy(busy = false, sending = false, error = (e as? ApiError)?.label ?: R.string.cloud_network,
                     uncertain = data.value.uncertain || (mutation && e !is ApiError))
             }
@@ -156,11 +184,14 @@ internal class CloudViewModel @Inject constructor(private val transport: CloudTr
             fun optional(field: String) = if (row.isNull(field)) "" else row.getString(field)
             CloudTask(row.getString("id"), row.getString("title"), row.getString("path"),
                 row.getString("revision"), row.getString("status"), optional("decision"),
-                optional("patch_sha256"), optional("reason"), row.getLong("created"))
+                optional("patch_sha256"), optional("reason"), row.getLong("created"),
+                optional("publication"), row.optInt("pr_number"), optional("pr_error"))
         }
         val old = data.value
+        val limit = json.optInt("max_files", 1).coerceIn(1, 8)
         data.value = old.copy(repository = json.getString("repository"), files = files, tasks = tasks,
-            path = old.path.takeIf { it in files } ?: files.first(), uncertain = false,
+            selected = if (old.repository.isEmpty()) files.take(1) else old.selected.filter { it in files }.take(limit),
+            limit = limit, canPublish = json.optBoolean("can_publish"), uncertain = false,
             preview = old.preview?.let { p -> tasks.find { it.id == p.task.id && it.sha == p.task.sha }
                 ?.let { CloudPreview(it, p.patch, it.decision) } })
     }
@@ -172,12 +203,15 @@ internal class CloudViewModel @Inject constructor(private val transport: CloudTr
 
     fun submit() {
         val s = data.value
-        if (s.draft.isBlank() || s.path !in s.files || !Regex("[0-9a-f]{40}").matches(s.revision)) return
-        val fields = listOf(s.path, s.draft, s.revision)
+        if (s.draft.isBlank() || s.selected.size !in 1..s.limit || !s.files.containsAll(s.selected) || !Regex("[0-9a-f]{40}").matches(s.revision)) return
+        val fields = s.selected + listOf(s.draft, s.revision)
         val key = pending?.takeIf { it.first == fields }?.second ?: UUID.randomUUID().toString().replace("-", "")
         pending = fields to key
         send("submit", JSONObject().put("request", key)
-            .put("instruction", s.draft).put("path", s.path).put("revision", s.revision), true) {
+            .put("instruction", s.draft).put("revision", s.revision).apply {
+                if (s.selected.size == 1) put("path", s.selected.single())
+                else put("paths", org.json.JSONArray(s.selected))
+            }, true) {
             it.getString("id")
             pending = null
             edit("")
@@ -193,6 +227,12 @@ internal class CloudViewModel @Inject constructor(private val transport: CloudTr
         require(it.getString("id") == task.id && hash == task.sha && it.getString("sha") == hash)
         data.value = data.value.copy(preview = CloudPreview(task, patch,
             if (it.isNull("decision")) "" else it.getString("decision")))
+    }
+
+    fun publish(preview: CloudPreview) {
+        if (!data.value.canPublish || data.value.preview != preview || preview.decision != "approved" ||
+            preview.task.publication !in listOf("", "failed")) return
+        send("publish", JSONObject().put("id", preview.task.id).put("sha", preview.task.sha), true) { sync() }
     }
 
     fun review(preview: CloudPreview, approve: Boolean) {

@@ -12,17 +12,26 @@ const grant = 'hc_' + 'x'.repeat(43)
 let dom: JSDOM
 afterEach(() => { dom.window.close() })
 
-function setup() {
+const invitation = 'hi_' + 'y'.repeat(43)
+function setup(phaseThree = false) {
   dom = new JSDOM(html, { url: 'dsh-app://cloud/cloud.html', runScripts: 'outside-only' })
   const w = dom.window
   const task = {
     id: 'task', path: 'file.js', status: 'ready', title: 'Fix', revision,
-    created: 123, patch_sha256: sha, decision: '',
+    created: 123, patch_sha256: sha, decision: '', publication: '', pr_number: 0,
   }
   const fetch = vi.fn(async (url: string, init: RequestInit) => {
     expect(url).toBe('https://example.org/harnessy-cloud/v1')
-    expect(init).toMatchObject({ redirect: 'error', credentials: 'omit', headers: { Authorization: 'Bearer ' + grant } })
     const data = JSON.parse(String(init.body)) as Record<string, string>
+    expect(init).toMatchObject({ redirect: 'error', credentials: 'omit',
+      headers: { Authorization: 'Bearer ' + (data.action === 'redeem' ? invitation : grant) } })
+    if (data.action === 'redeem') return Response.json({ token: grant })
+    if (data.action === 'publish') {
+      expect(data).toEqual({ action: 'publish', sha, id: task.id })
+      task.publication = 'created'
+      task.pr_number = 42
+      return Response.json({ id: task.id })
+    }
     if (data.action === 'head') return Response.json({ revision })
     if (data.action === 'preview') return Response.json({ id: task.id, sha, patch })
     if (data.action === 'review') {
@@ -31,7 +40,13 @@ function setup() {
       return Response.json({ id: task.id, decision: task.decision })
     }
     if (data.action === 'submit') throw new Error('lost response')
+    if (phaseThree) return Response.json({ repository: 'demo/test', files: [task.path, 'other.js', 'extra.js'],
+      max_files: 2, can_publish: true, tasks: [task] })
     return Response.json({ repository: 'demo/test', files: [task.path], tasks: [task] })
+  })
+  Object.assign(w.HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
   })
   Object.assign(w, { fetch, TextDecoder, TextEncoder, AbortSignal, AbortController })
   Object.defineProperty(w, 'crypto', { value: webcrypto })
@@ -43,7 +58,7 @@ function setup() {
   }
   const login = async (url = 'https://example.org') => {
     get('#origin').value = url
-    get('#token').value = grant
+    get('#token').value = phaseThree ? invitation : grant
     await click('#login button')
   }
   return { get, click, login, fetch, task }
@@ -61,6 +76,7 @@ it.each(['approved', 'rejected'])('reviews the exact patch and gates export for 
   expect(get('#export').hidden).toBe(true)
   await click(decision === 'approved' ? '#approve' : '#reject')
   expect(get('#approve').hidden).toBe(true)
+  expect(get('#publish').hidden).toBe(true)
   expect(get('#export').hidden).toBe(decision !== 'approved')
 })
 
@@ -89,4 +105,37 @@ it('requires refresh after lost delivery and preserves the request ID on manual 
   expect(posts).toHaveLength(2)
   expect(posts[0]).toEqual(posts[1])
   expect(posts[0]).toMatchObject({ path: 'file.js', revision, request: expect.stringMatching(/^[a-f0-9]{32}$/u) })
+})
+
+it('redeems once and keeps the selected files through refresh', async () => {
+  const { login, get, click, fetch } = setup(true)
+  await login()
+  expect(get('#token').value).toBe('')
+  await click('#files label:nth-child(2) input')
+  expect(get('#files label:nth-child(3) input').disabled).toBe(true)
+  await click('#refresh')
+  await click('#resolve')
+  get('#draft').value = 'Update both'
+  get('#draft').dispatchEvent(new dom.window.Event('input'))
+  await click('#send')
+  const calls = fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)) as Record<string, string>)
+  expect(calls.filter(call => call.action === 'redeem')).toEqual([{ action: 'redeem' }])
+  expect(calls.at(-1)).toMatchObject({ action: 'submit', paths: ['file.js', 'other.js'], revision })
+})
+
+it('requires explicit confirmation after approval, then displays one draft', async () => {
+  const { login, get, click, fetch } = setup(true)
+  await login()
+  await click('#tasks button')
+  expect(get('#publish').hidden).toBe(true)
+  await click('#approve')
+  expect(get('#publish').hidden).toBe(false)
+  const count = fetch.mock.calls.length
+  await click('#publish')
+  await click('#dismiss')
+  expect(fetch.mock.calls).toHaveLength(count)
+  await click('#publish')
+  await click('#create')
+  expect(get('#publication').textContent).toBe('https://github.com/demo/test/pull/42')
+  expect(get('#publish').hidden).toBe(true)
 })

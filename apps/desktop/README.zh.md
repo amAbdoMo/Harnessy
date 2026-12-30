@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-从应用菜单选择 **Harnessy Cloud**，通过[私有网关](../../scripts/harnessy-cloud/README.zh.md)提交和审核任务。选择**本地**返回原工作区。云端登录独立于本地聊天。
+从应用菜单选择 **Harnessy Cloud**，通过[私有网关](../../scripts/harnessy-cloud/README.zh.md)提交多文件任务、审核补丁并在获授权后创建草稿拉取请求。选择**本地**返回原工作区。云端登录独立于本地聊天。
 
 Harnessy 原生壳不提交产品埋点，也不订阅埋点策略。启动、账号变化和更新安装都不依赖埋点接收。
 

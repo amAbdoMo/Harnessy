@@ -4,7 +4,7 @@
     <string name="cloud_connect">连接</string>
     <string name="cloud_disconnect">断开连接</string>
     <string name="cloud_origin">网关 HTTPS 地址</string>
-    <string name="cloud_token">设备令牌</string>
+    <string name="cloud_token">设备令牌或邀请码</string>
     <string name="cloud_help">使用私有网关和本设备的令牌。关闭此页面后将清除登录信息。</string>
     <string name="cloud_auth">请检查 HTTPS 地址和设备令牌。</string>
     <string name="cloud_git_error">请检查 GitHub 只读连接并刷新提交。</string>
@@ -36,4 +36,15 @@
     <string name="cloud_ready">待审核</string>
     <string name="cloud_approved">已通过</string>
     <string name="cloud_declined">已拒绝</string>
+    <string name="cloud_scan">扫描邀请二维码</string>
+    <string name="cloud_check">连接前请核对网关地址。此邀请码仅可使用一次。</string>
+    <string name="cloud_invalid">无法读取云端邀请，请重新扫描或手动输入邀请码。</string>
+    <string name="cloud_expired">邀请码无效或已过期，请申请新码。</string>
+    <string name="cloud_files">源文件 · 已选择 %1$d / %2$d</string>
+    <string name="cloud_publish">创建草稿拉取请求</string>
+    <string name="cloud_create">创建草稿</string>
+    <string name="cloud_warning">在 %1$s 的新分支提交已批准的补丁并创建草稿拉取请求？这可能触发 GitHub 工作流。\n\n%2$s</string>
+    <string name="cloud_publishing">正在创建草稿…</string>
+    <string name="cloud_pr_failed">无法准备草稿 · %1$s</string>
+    <string name="cloud_pr_unknown">发布结果未知，请先在 GitHub 检查 %1$s。</string>
 </resources>

@@ -16,12 +16,40 @@ class CloudScreenTest {
     @Test fun signInWithoutAPcClearsTheToken() {
         var submitted = ""
         compose.setContent { CloudSignIn(false) { _, token -> submitted = token } }
+        compose.onNodeWithTag("cloud_scan").assertIsDisplayed()
         compose.onNodeWithTag("cloud_connect").assertIsNotEnabled()
         compose.onNodeWithTag("cloud_url").performTextInput("https://example.org")
         compose.onNodeWithTag("cloud_token").performTextInput("fixture")
         compose.onNodeWithTag("cloud_connect").performClick()
         compose.runOnIdle { assertEquals("fixture", submitted) }
         compose.onNodeWithTag("cloud_connect").assertIsNotEnabled()
+    }
+
+    @Test fun multiFileSelectionEnforcesTheLimit() {
+        val state = mutableStateOf(CloudState(files = listOf("a.js", "b.js", "c.js"), limit = 2))
+        compose.setContent {
+            CloudFiles(state.value, true) { state.value = state.value.toggle(it) }
+        }
+        compose.onNodeWithText("a.js").performClick()
+        compose.onNodeWithText("b.js").performClick()
+        compose.onNodeWithText("c.js").assertIsNotEnabled()
+        compose.onNodeWithText("a.js").performClick()
+        compose.onNodeWithText("c.js").performClick()
+        compose.runOnIdle { assertEquals(listOf("b.js", "c.js"), state.value.selected) }
+    }
+
+    @Test fun publishingIsSeparateFromApproval() {
+        var count = 0
+        val task = CloudTask("id", "Task", "first.js,second.js", "rev", "ready", "approved", "hash", "", 0)
+        compose.setContent {
+            androidx.compose.foundation.layout.Column {
+                PatchReview(CloudPreview(task, "+change", "approved"), true, {}, "demo/gallery", { count++ }) {}
+            }
+        }
+        compose.onNodeWithTag("publish_patch").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(0, count) }
+        compose.onNodeWithTag("confirm_publish").performClick()
+        compose.runOnIdle { assertEquals(1, count) }
     }
 
     @Test fun onlyApprovedPatchHasAnExportAction() {

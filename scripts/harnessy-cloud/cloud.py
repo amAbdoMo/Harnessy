@@ -37,6 +37,10 @@ def connect(state):
         updated INTEGER NOT NULL, session TEXT UNIQUE, reason TEXT,
         source_sha256 TEXT, result_sha256 TEXT, patch_sha256 TEXT, patch BLOB
     )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS publications(
+        task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+        sha TEXT NOT NULL, device_hash TEXT NOT NULL, phase TEXT NOT NULL,
+        number INTEGER, error TEXT)""")
     return db
 
 
@@ -109,6 +113,8 @@ def worker_lock(state):
 def recover(db):
     """The previous worker may have submitted a remote turn before losing its response."""
     with db:
+        db.execute("""UPDATE publications SET phase='uncertain', error='worker_interrupted'
+                      WHERE phase='publishing'""")
         db.execute("""UPDATE tasks SET status=CASE WHEN status='requesting' THEN 'uncertain'
                       ELSE 'failed' END, reason='worker_interrupted',updated=?
                       WHERE status IN ('fetching','requesting','verifying')""", (int(time.time()),))
@@ -130,7 +136,7 @@ def process(db, state, job):
     with tempfile.TemporaryDirectory(dir=state) as tmp:
         data = runner.fetch(Path(tmp), spec, job["revision"], job["path"])
     require(runner.project(state, job["project"], job["path"]) == spec, "project_changed")
-    if not transition(db, task_id, "fetching", "requesting", source_sha256=digest(data)):
+    if not transition(db, task_id, "fetching", "requesting", source_sha256=runner.fingerprint(data)):
         return  # Cancellation won the dispatch race.
 
     def save_session(session):
@@ -145,7 +151,62 @@ def process(db, state, job):
                patch_sha256=digest(patch), patch=patch)
 
 
+def publication_allowed(db, job, device_hash, sha):
+    grant = db.execute("""SELECT 1 FROM devices d JOIN publishers p ON p.device=d.name
+                          WHERE d.token_hash=? AND d.project=? AND d.config_hash=?""",
+                       (device_hash, job["project"], job["config_hash"])).fetchone()
+    require(grant, "publisher_revoked")
+    require(sha == job["patch_sha256"] and db.execute(
+        "SELECT 1 FROM reviews WHERE task=? AND sha=? AND decision='approved'",
+        (job["id"], sha)).fetchone(), "approval_required")
+
+
+def publish(db, state, entry):
+    from github_app import Repository
+    task_id = entry["task"]
+    job = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+    spec = runner.project(state, job["project"], job["path"])
+    require(fingerprint(spec) == job["config_hash"] and spec.get("github_app", {}).get("draft_pr"),
+            "project_changed")
+
+    def authorized():
+        publication_allowed(db, job, entry["device_hash"], entry["sha"])
+        return artifact(db, task_id)
+
+    patch = authorized()
+    repo = Repository(spec)
+    files, root, modes = repo.read(job["revision"], job["path"].split(","))
+    require(runner.fingerprint(files) == job["source_sha256"], "source_changed")
+    with tempfile.TemporaryDirectory(dir=state) as tmp:
+        changes = runner.verified_changes(Path(tmp), files, patch)
+    require(runner.fingerprint(changes) == job["result_sha256"], "result_changed")
+
+    def before_write():
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            require(runner.project(state, job["project"]) == spec, "project_changed")
+            require(authorized() == patch, "patch_changed")
+            require(db.execute("""UPDATE publications SET phase='publishing'
+                                  WHERE task=? AND phase='pending'""", (task_id,)).rowcount, "lost_publication")
+
+    number = repo.publish(job, changes, root, modes, before_write)
+    with db:
+        db.execute("UPDATE publications SET phase='created',number=? WHERE task=?", (number, task_id))
+
+
 def next_task(db, state):
+    entry = db.execute("SELECT * FROM publications WHERE phase='pending' ORDER BY rowid LIMIT 1").fetchone()
+    if entry:
+        try:
+            publish(db, state, entry)
+        except Exception as exc:
+            reason = str(exc) if isinstance(exc, Rejected) else type(exc).__name__
+            with db:
+                db.execute("""UPDATE publications SET error=?,phase=CASE WHEN phase='publishing'
+                              THEN 'uncertain' ELSE 'failed' END WHERE task=?""", (reason, entry["task"]))
+        result = db.execute("SELECT task AS id,phase AS status,error AS reason,number FROM publications WHERE task=?",
+                            (entry["task"],)).fetchone()
+        return dict(result) if result else {"id": entry["task"], "status": "forgotten"}
     job = db.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY rowid LIMIT 1").fetchone()
     if not job:
         return None
@@ -173,7 +234,8 @@ def main():
     parser.add_argument("--state", type=Path, default=DEFAULT_STATE)
     commands = parser.add_subparsers(dest="action", required=True)
     add = commands.add_parser("submit", help="Read a task instruction from standard input")
-    for field in ("project", "revision", "file", "request-id"):
+    add.add_argument("--file", action="append", required=True)
+    for field in ("project", "revision", "request-id"):
         add.add_argument("--" + field, required=True)
     for action in ("status", "cancel", "patch", "forget"):
         commands.add_parser(action).add_argument("id")
@@ -185,7 +247,7 @@ def main():
     with closing(connect(state)) as db:
         if args.action == "submit":
             prompt = sys.stdin.buffer.read(MAX_INSTRUCTION + 1).decode()
-            emit(submit(db, state, args.project, args.revision, args.file, prompt, args.request_id))
+            emit(submit(db, state, args.project, args.revision, runner.selection(args.file), prompt, args.request_id))
         elif args.action == "list":
             emit([dict(r) for r in db.execute(f"SELECT {PUBLIC} FROM tasks ORDER BY rowid DESC LIMIT 50")])
         elif args.action == "status":
@@ -197,7 +259,9 @@ def main():
         elif args.action == "forget":
             with db:
                 deleted = db.execute("""DELETE FROM tasks WHERE id=?
-                                        AND status IN ('ready','failed','cancelled','uncertain')""", (args.id,))
+                                        AND status IN ('ready','failed','cancelled','uncertain')
+                                        AND NOT EXISTS (SELECT 1 FROM publications WHERE task=tasks.id
+                                        AND phase IN ('pending','publishing'))""", (args.id,))
                 require(deleted.rowcount == 1, "unknown_or_active_task")
             emit({"forgotten": args.id})
         elif args.action == "work":

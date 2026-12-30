@@ -32,6 +32,15 @@ button.primary:hover:enabled { background: #0a503f; color: white; }
 label { display: block; margin: 18px 0 6px; font-weight: 550; }
 input, select, textarea, form .primary { width: 100%; }
 textarea { resize: vertical; }
+fieldset { min-width: 0; border: 0; margin: 16px 0 0; padding: 0; }
+legend { font-weight: 600; margin-bottom: 6px; }
+#files { border: 1px solid var(--line); border-radius: 9px; max-height: 190px; overflow: auto; }
+#files label { display: flex; gap: 10px; align-items: center; padding: 8px 12px; margin: 0; font: .92rem/1.5 monospace; cursor: pointer; }
+#files label:has(:checked) { background: light-dark(#e9f6f0, #1b3531); }
+#files input { width: 16px; height: 16px; flex: none; accent-color: var(--accent); }
+dialog { width: min(88%, 440px); border: 1px solid var(--line); background: var(--surface); border-radius: 16px; padding: 24px; overflow-wrap: anywhere; }
+dialog::backdrop { background: #0007; }
+#publication { color: var(--accent); user-select: text; }
 .row, form .primary { margin: 16px 0; justify-content: space-between; }
 .columns { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); gap: 20px; align-items: start; }
 form, article, #history { padding: 20px 24px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); }
@@ -40,4 +49,11 @@ form, article, #history { padding: 20px 24px; border-radius: 16px; background: v
 #tasks { max-height: 64vh; overflow: auto; }
 pre { overflow: auto; background: #12181d; color: #e6eff7; padding: 16px; border-radius: 10px; tab-size: 4; }
 code { font-size: .88rem; color: var(--muted); }
+@media (min-width: 781px) and (max-height: 800px) {
+  main { margin: 14px auto; }
+  form, #history { padding: 14px 20px; }
+  .row, form .primary { margin: 10px 0; }
+  textarea { height: 128px; }
+  #files { max-height: 136px; }
+}
 @media (max-width: 780px) { .columns { grid-template-columns: minmax(0, 1fr); } }

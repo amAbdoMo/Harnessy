@@ -5,7 +5,7 @@ const labels = {
   connect: ['Connect', '连接'],
   disconnect: ['Disconnect', '断开连接'],
   origin: ['Gateway HTTPS address', '网关 HTTPS 地址'],
-  token: ['Device token', '设备令牌'],
+  token: ['Device token or invitation code', '设备令牌或邀请码'],
   help: ['Use your private gateway and a token for this device. Closing this view clears your sign-in.', '使用私有网关和本设备的令牌。关闭此页面后将清除登录信息。'],
   auth: ['Check the HTTPS address and device token.', '请检查 HTTPS 地址和设备令牌。'],
   git_error: ['Check the read-only GitHub connection and refresh the commit.', '请检查 GitHub 只读连接并刷新提交。'],
@@ -16,7 +16,7 @@ const labels = {
   resolve: ['Get latest commit', '获取最新提交'],
   draft: ['Describe the change', '描述所需更改'],
   send: ['Run in Codex Cloud', '在 Codex Cloud 中运行'],
-  notice: ['The selected file and instructions will be sent to Codex Cloud. No automatic commits or pushes.', '所选文件和指令将发送至 Codex Cloud。不会自动提交或推送。'],
+  notice: ['Selected files and instructions will be sent to Codex Cloud. No automatic commits or pushes.', '所选文件和指令将发送至 Codex Cloud。不会自动提交或推送。'],
   history: ['Recent tasks', '最近的任务'],
   empty: ['No tasks yet', '暂无任务'],
   refresh: ['Refresh', '刷新'],
@@ -37,7 +37,16 @@ const labels = {
   ready: ['Ready for review', '待审核'],
   approved: ['Approved', '已通过'],
   declined: ['Rejected', '已拒绝'],
-  file: ['Source file', '源文件'],
+  file: ['Source files', '源文件'],
+  selected: ['selected', '已选择'],
+  publish: ['Create draft pull request', '创建草稿拉取请求'],
+  create: ['Create draft', '创建草稿'],
+  warning: ['This will commit the approved changes on a new branch and open a draft PR. GitHub workflows may run. The default branch stays unchanged.', '将在新分支提交已批准的更改并创建草稿拉取请求，可能会触发 GitHub 工作流。默认分支不会更改。'],
+  pending: ['Waiting to publish', '等待发布'],
+  publishing: ['Creating draft…', '正在创建草稿…'],
+  prUnknown: ['Check GitHub before taking further action. Publication outcome unknown.', '发布结果未知，请先查看 GitHub。'],
+  prFailed: ['Could not prepare draft', '无法准备草稿'],
+  expired: ['Invitation expired or already used. Request a new code.', '邀请码已过期或已使用，请申请新码。'],
   newtask: ['New task', '新任务'],
 }
 const language = new URL(location.href).searchParams.get('lang') === 'zh-CN' ? 1 : 0
@@ -46,6 +55,20 @@ const text = key => labels[key]?.[language] ?? key
 const get = selector => document.querySelector(selector)
 for (const node of document.querySelectorAll('[data-label]')) node.textContent = text(node.dataset.label)
 
+let repository
+let canPublish = false
+let maxFiles = 1
+const selectedFiles = () => Array.from(document.querySelectorAll('#files input:checked'), node => node.value)
+const publishing = task => ['pending', 'publishing'].includes(task.publication)
+function publicationLabel(task) {
+  switch (task.publication) {
+    case 'created': return 'https://github.com/' + repository + '/pull/' + task.pr_number
+    case 'failed': return text('prFailed') + ' · ' + task.pr_error
+    case 'uncertain': return text('prUnknown') + ' harnessy/' + task.id
+    case 'pending': case 'publishing': return text(task.publication)
+    default: return ''
+  }
+}
 let endpoint
 let token
 let busy = false
@@ -59,12 +82,15 @@ let request
 
 function renderControls() {
   get('progress').hidden = !busy
+  const count = selectedFiles().length
+  get('#count').textContent = count + ' / ' + maxFiles + ' ' + text('selected')
   for (const field of document.querySelectorAll('input, button, select, textarea')) {
     field.disabled = busy && field.id !== 'disconnect' && !(field.id === 'draft' && !sending)
-    if (uncertain && field.matches('#approve, #reject, .cancel')) field.disabled = true
+    if (field.type === 'checkbox' && !field.checked && count >= maxFiles && maxFiles > 1) field.disabled = true
+    if (uncertain && field.matches('#approve, #reject, .cancel, #publish, #create')) field.disabled = true
   }
   const draft = get('#draft').value
-  get('#send').disabled = busy || uncertain || !revision || !draft.trim() || new TextEncoder().encode(draft).length > 4096
+  get('#send').disabled = busy || uncertain || !count || count > maxFiles || !revision || !draft.trim() || new TextEncoder().encode(draft).length > 4096
 }
 
 function report(message) {
@@ -81,7 +107,7 @@ async function post(action, fields = {}) {
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, ...fields }),
   })
-  if (response.status === 401) throw new Refused(text('auth'))
+  if (response.status === 401) throw new Refused(text(action === 'redeem' ? 'expired' : 'auth'))
   const reader = response.body.getReader()
   const decoder = new TextDecoder('utf-8', { fatal: true })
   let raw = ''
@@ -120,7 +146,7 @@ async function run(operation, mutation = false) {
       mutation = false
       await sync()
     }
-    if (active && !preview && !uncertain) timer = setTimeout(() => run(sync), 5000)
+    if (active && (!preview || publishing(preview.task)) && !uncertain) timer = setTimeout(() => run(sync), 5000)
   } catch (error) {
     if (get('#connected').hidden) token = undefined
     if (mutation && !(error instanceof Refused)) uncertain = true
@@ -142,7 +168,8 @@ function taskRow(task) {
   const row = document.createElement('div')
   const status = task.decision === 'rejected' ? 'declined' : task.decision || task.status
   row.append(element('b', text(status)), element('strong', task.title),
-    element('small', task.path + ' · ' + task.revision.slice(0, 12) + ' · ' + new Date(task.created * 1000).toLocaleString()))
+    element('small', task.path.split(',').join(', ') + ' · ' + task.revision.slice(0, 12) + ' · ' + new Date(task.created * 1000).toLocaleString()))
+  if (task.publication) row.append(element('small', publicationLabel(task)))
   if (task.reason) row.append(element('small', task.reason))
   if (['queued', 'fetching'].includes(task.status)) {
     const cancel = element('button', text('cancel'))
@@ -173,27 +200,44 @@ function showPreview(data) {
   get('#patch').textContent = data?.patch ?? ''
   if (!data) return
   get('#subject').textContent = data.task.title
-  get('#commit').textContent = data.task.path + ' @ ' + data.task.revision
+  get('#commit').textContent = data.task.path.split(',').join(', ') + ' @ ' + data.task.revision
   get('#checksum').textContent = 'SHA-256 ' + data.sha
   get('#decision').textContent = text(data.decision === 'rejected' ? 'declined' : data.decision || 'review')
   get('#approve').hidden = get('#reject').hidden = Boolean(data.decision)
   get('#export').hidden = data.decision !== 'approved'
+  get('#publication').textContent = publicationLabel(data.task)
+  get('#publish').hidden = !canPublish || data.decision !== 'approved' ||
+    Boolean(data.task.publication && data.task.publication !== 'failed')
 }
 
 async function sync() {
   const data = await post('sync')
-  const selected = get('#file').value
+  repository = data.repository
+  canPublish = data.can_publish === true
+  maxFiles = Math.min(data.max_files || 1, 8)
   const rows = data.tasks.map(taskRow)
   if (rows.length === 0) rows.push(element('p', text('empty')))
   get('#tasks').replaceChildren(...rows)
   get('#repo').textContent = data.repository
-  get('#file').replaceChildren(...data.files.map(file => new Option(file, file)))
-  if (data.files.includes(selected)) get('#file').value = selected
+  const list = get('#files')
+  if (!list.childElementCount) {
+    data.files.forEach((file, i) => {
+      const label = element('label', '')
+      const box = document.createElement('input')
+      box.type = maxFiles === 1 ? 'radio' : 'checkbox'
+      box.name = 'source'
+      box.checked = i === 0
+      box.value = file
+      box.onchange = renderControls
+      label.append(box, element('span', file))
+      list.append(label)
+    })
+  }
   if (preview) {
     const task = data.tasks.find(item => item.id === preview.id && item.patch_sha256 === preview.sha)
-    showPreview(task && { ...preview, decision: task.decision })
+    showPreview(task && { ...preview, task, decision: task.decision })
   }
-  active = data.tasks.some(task => ['queued', 'fetching', 'requesting', 'verifying'].includes(task.status))
+  active = data.tasks.some(task => publishing(task) || ['queued', 'fetching', 'requesting', 'verifying'].includes(task.status))
   get('#login').hidden = true
   get('#disconnect').hidden = get('#connected').hidden = false
   uncertain = false
@@ -205,10 +249,16 @@ get('#login').onsubmit = event => {
   const secret = get('#token').value.trim()
   get('#token').value = ''
   if (!/^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/?$/u.test(origin) || !URL.canParse(origin)
-    || !/^hc_[a-zA-Z0-9_-]{43}$/u.test(secret)) return report(text('auth'))
+    || !/^h[ci]_[a-zA-Z0-9_-]{43}$/u.test(secret)) return report(text('auth'))
   endpoint = new URL('/harnessy-cloud/v1', origin).href
   token = secret
-  void run(sync)
+  void run(async () => {
+    if (secret.startsWith('hi_')) {
+      token = (await post('redeem')).token
+      if (!/^hc_[a-zA-Z0-9_-]{43}$/u.test(token)) throw new Error()
+    }
+    await sync()
+  })
 }
 get('#disconnect').onclick = () => {
   token = undefined
@@ -235,7 +285,8 @@ get('#compose').onsubmit = event => {
   event.preventDefault()
   if (get('#send').disabled) return
   void run(async () => {
-    const fields = { revision, instruction: get('#draft').value, path: get('#file').value }
+    const paths = selectedFiles()
+    const fields = { revision, instruction: get('#draft').value, ...(paths.length === 1 ? { path: paths[0] } : { paths }) }
     const key = JSON.stringify(fields)
     if (pending?.key !== key) pending = { key, id: crypto.randomUUID().replaceAll('-', '') }
     const result = await post('submit', { ...fields, request: pending.id })
@@ -250,6 +301,17 @@ for (const [selector, decision] of [['#approve', 'approved'], ['#reject', 'rejec
     await post('review', { id, sha, decision })
     showPreview({ ...preview, decision })
   }, true)
+}
+get('#publish').onclick = () => {
+  get('#destination').textContent = repository + ' · harnessy/' + preview.id
+  get('#confirm').showModal()
+}
+get('#dismiss').onclick = () => get('#confirm').close()
+get('#create').onclick = () => {
+  get('#confirm').close()
+  if (get('#publish').hidden || preview?.decision !== 'approved') return
+  const { id, sha } = preview
+  void run(() => post('publish', { id, sha }), true)
 }
 get('#export').onclick = () => {
   if (preview?.decision !== 'approved') return

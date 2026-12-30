@@ -30,8 +30,10 @@
       <div class="columns">
         <form id="compose">
           <h2 data-label="newtask"></h2>
-          <label for="file" data-label="file"></label>
-          <select id="file"></select>
+          <fieldset><legend data-label="file"></legend>
+            <div id="files"></div>
+            <small id="count" aria-live="polite"></small>
+          </fieldset>
           <div class="row"><button type="button" id="resolve" data-label="resolve"></button><code id="revision"></code></div>
           <label for="draft" data-label="draft"></label>
           <textarea id="draft" rows="6" required maxlength="4096"></textarea>
@@ -53,6 +55,17 @@
         <button id="reject" data-label="reject"></button>
         <button id="approve" class="primary" data-label="approve"></button>
         <button id="export" class="primary" data-label="export" hidden></button>
+        <p id="publication" role="status"></p>
+        <button id="publish" data-label="publish" hidden></button>
+        <dialog id="confirm">
+          <h2 data-label="publish"></h2>
+          <p id="destination"></p>
+          <p data-label="warning"></p>
+          <div class="row">
+            <button id="dismiss" data-label="cancel"></button>
+            <button id="create" class="primary" data-label="create"></button>
+          </div>
+        </dialog>
       </article>
     </section>
   </main>

@@ -4,7 +4,7 @@
     <string name="cloud_connect">Connect</string>
     <string name="cloud_disconnect">Disconnect</string>
     <string name="cloud_origin">Gateway HTTPS address</string>
-    <string name="cloud_token">Device token</string>
+    <string name="cloud_token">Device token or invitation code</string>
     <string name="cloud_help">Use your private gateway and a token for this device. Closing this view clears your sign-in.</string>
     <string name="cloud_auth">Check the HTTPS address and device token.</string>
     <string name="cloud_git_error">Check the read-only GitHub connection and refresh the commit.</string>
@@ -15,7 +15,7 @@
     <string name="cloud_resolve">Get latest commit</string>
     <string name="cloud_draft">Describe the change</string>
     <string name="cloud_send">Run in Codex Cloud</string>
-    <string name="cloud_notice">The selected file and instructions will be sent to Codex Cloud. No automatic commits or pushes.</string>
+    <string name="cloud_notice">Selected files and instructions will be sent to Codex Cloud. No automatic commits or pushes.</string>
     <string name="cloud_history">Recent tasks</string>
     <string name="cloud_empty">No tasks yet</string>
     <string name="cloud_refresh">Refresh</string>
@@ -36,4 +36,15 @@
     <string name="cloud_ready">Ready for review</string>
     <string name="cloud_approved">Approved</string>
     <string name="cloud_declined">Rejected</string>
+    <string name="cloud_scan">Scan invitation QR code</string>
+    <string name="cloud_check">Check the gateway address before connecting. This invitation works once.</string>
+    <string name="cloud_invalid">Could not read a Cloud invitation. Scan again or enter the code manually.</string>
+    <string name="cloud_expired">This invitation is invalid or expired. Request a new code.</string>
+    <string name="cloud_files">Selected files · %1$d / %2$d</string>
+    <string name="cloud_publish">Create draft pull request</string>
+    <string name="cloud_create">Create draft</string>
+    <string name="cloud_warning">Commit the approved patch to a new branch in %1$s and open a draft PR? GitHub workflows may run.\n\n%2$s</string>
+    <string name="cloud_publishing">Creating draft…</string>
+    <string name="cloud_pr_failed">Could not prepare draft · %1$s</string>
+    <string name="cloud_pr_unknown">Check GitHub before proceeding. Publication outcome unknown for %1$s.</string>
 </resources>

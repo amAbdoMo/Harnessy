@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/desktop/README.md
 /harnessy-desktop:
-  en: f592c0640f452d2c
-  zh: 02cd918bdfe96087
+  en: 1e5c1ce8f0f967fb
+  zh: a671319078bd7f5f
 /harnessy-desktop/device-preview:
   en: 156491a13be103a1
   zh: 0b27c47ae812c982

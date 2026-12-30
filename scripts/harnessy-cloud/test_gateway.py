@@ -47,6 +47,7 @@ class GatewayTest(unittest.TestCase):
             data = response.read()
             self.assertEqual(status, response.status, data)
             self.assertEqual(response.getheader("Cache-Control"), "no-store")
+            self.assertEqual(response.getheader("Connection"), "close")
             self.assertNotIn(self.token.encode(), data)
             self.assertNotIn(b"deploy_key", data)
             return json.loads(data)

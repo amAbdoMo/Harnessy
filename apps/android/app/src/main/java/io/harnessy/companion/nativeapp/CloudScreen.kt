@@ -3,6 +3,13 @@ package io.harnessy.companion.nativeapp
 import android.content.ClipData
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalContext
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.barcode.common.Barcode
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -36,7 +43,7 @@ internal fun CloudScreen(goLocal: () -> Unit, vm: CloudViewModel = hiltViewModel
             while (true) {
                 delay(5000)
                 val s = vm.state.value
-                if (!s.busy && !s.uncertain && s.error == null && s.preview == null && s.tasks.any { it.active }) vm.sync()
+                if (!s.busy && !s.uncertain && s.error == null && (s.preview == null || s.preview.task.publishing) && s.tasks.any { it.active }) vm.sync()
             }
         }
         onStopOrDispose {
@@ -70,7 +77,9 @@ internal fun CloudScreen(goLocal: () -> Unit, vm: CloudViewModel = hiltViewModel
                         TextButton(onClick = vm::sync, enabled = !state.busy) { Text(stringResource(R.string.cloud_refresh)) }
                     }
                     if (preview == null) CloudTasks(state, vm)
-                    else PatchReview(preview, !state.busy && !state.uncertain, vm::closePreview) { vm.review(preview, it) }
+                    else PatchReview(preview, !state.busy && !state.uncertain, vm::closePreview,
+                        repository = state.repository, publish = if (state.canPublish) ({ vm.publish(preview) }) else null
+                    ) { vm.review(preview, it) }
                 }
             }
         }
@@ -79,19 +88,48 @@ internal fun CloudScreen(goLocal: () -> Unit, vm: CloudViewModel = hiltViewModel
 
 @Composable
 internal fun CloudSignIn(busy: Boolean, connect: (String, String) -> Unit) {
+    val context = LocalContext.current
+    var scanning by remember { mutableStateOf(false) }
+    var invalid by remember { mutableStateOf(false) }
+    var scanned by remember { mutableStateOf(false) }
     var url by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
     Column(Modifier.padding(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(stringResource(R.string.cloud_help))
+        if (!scanned) {
+            OutlinedButton({
+                scanning = true
+                invalid = false
+                val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+                GmsBarcodeScanning.getClient(context, options).startScan().addOnCompleteListener { scan ->
+                    scanning = false
+                    if (!scan.isCanceled) {
+                        val pair = cloudInvitation(if (scan.isSuccessful) scan.result.rawValue else null)
+                        invalid = pair == null
+                        if (pair != null) {
+                            url = pair.first
+                            token = pair.second
+                            scanned = true
+                        }
+                    }
+                }
+            }, Modifier.fillMaxWidth().testTag("cloud_scan"), enabled = !busy && !scanning) {
+                Text(stringResource(R.string.cloud_scan))
+            }
+        } else {
+            Text(stringResource(R.string.cloud_check))
+            TextButton({ token = ""; url = ""; scanned = false }) { Text(stringResource(R.string.cloud_cancel)) }
+        }
+        if (invalid) Text(stringResource(R.string.cloud_invalid), color = MaterialTheme.colorScheme.error)
         OutlinedTextField(url, { if (it.length <= 256) url = it }, Modifier.fillMaxWidth().testTag("cloud_url"),
-            enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            enabled = !busy && !scanning, readOnly = scanned, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             label = { Text(stringResource(R.string.cloud_origin)) })
         OutlinedTextField(token, { if (it.length <= 64) token = it }, Modifier.fillMaxWidth().testTag("cloud_token"),
-            enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+            enabled = !busy && !scanning, readOnly = scanned, singleLine = true, visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             label = { Text(stringResource(R.string.cloud_token)) })
-        Button({ connect(url, token); token = "" }, Modifier.fillMaxWidth().testTag("cloud_connect"),
-            enabled = !busy && url.isNotBlank() && token.isNotBlank()) { Text(stringResource(R.string.cloud_connect)) }
+        Button({ connect(url, token); token = ""; scanned = false }, Modifier.fillMaxWidth().testTag("cloud_connect"),
+            enabled = !busy && !scanning && url.isNotBlank() && token.isNotBlank()) { Text(stringResource(R.string.cloud_connect)) }
     }
 }
 
@@ -100,15 +138,7 @@ private fun CloudTasks(state: CloudState, vm: CloudViewModel) {
     val enabled = !state.busy && !state.uncertain
     LazyColumn(contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            var choosing by remember { mutableStateOf(false) }
-            Box {
-                OutlinedButton({ choosing = true }, enabled = enabled) { Text(state.path) }
-                DropdownMenu(choosing, { choosing = false }) {
-                    state.files.forEach { file ->
-                        DropdownMenuItem({ Text(file) }, { vm.select(file); choosing = false })
-                    }
-                }
-            }
+            CloudFiles(state, enabled, vm::select)
             TextButton(vm::resolve, enabled = enabled) {
                 Text(stringResource(R.string.cloud_resolve) + "  " + state.revision.take(12))
             }
@@ -117,7 +147,7 @@ private fun CloudTasks(state: CloudState, vm: CloudViewModel) {
             Text(stringResource(R.string.cloud_notice), Modifier.padding(vertical = 8.dp),
                 style = MaterialTheme.typography.bodySmall)
             Button(vm::submit, Modifier.fillMaxWidth(), enabled = enabled && state.revision.isNotEmpty() &&
-                state.draft.isNotBlank()) { Text(stringResource(R.string.cloud_send)) }
+                state.selected.isNotEmpty() && state.draft.isNotBlank()) { Text(stringResource(R.string.cloud_send)) }
         }
         item { Text(stringResource(R.string.cloud_history), style = MaterialTheme.typography.titleMedium) }
         if (state.tasks.isEmpty()) item { Text(stringResource(R.string.cloud_empty)) }
@@ -126,8 +156,9 @@ private fun CloudTasks(state: CloudState, vm: CloudViewModel) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(task.label()), color = MaterialTheme.colorScheme.primary)
                     Text(task.title, style = MaterialTheme.typography.titleSmall)
-                    Text(task.path + " · " + task.revision.take(12), style = MaterialTheme.typography.bodySmall)
+                    Text(task.path.replace(",", ", ") + " · " + task.revision.take(12), style = MaterialTheme.typography.bodySmall)
                     Text(DateFormat.getDateTimeInstance().format(Date(task.created * 1000)), style = MaterialTheme.typography.bodySmall)
+                    Publication(task, state.repository)
                     if (task.reason.isNotBlank()) Text(task.reason, color = MaterialTheme.colorScheme.error)
                     if (task.cancellable) TextButton({ vm.cancel(task) }, enabled = enabled) { Text(stringResource(R.string.cloud_cancel)) }
                     if (task.status == "ready") OutlinedButton({ vm.preview(task) }, enabled = !state.busy) {
@@ -137,6 +168,36 @@ private fun CloudTasks(state: CloudState, vm: CloudViewModel) {
             }
         }
     }
+}
+
+@Composable
+internal fun CloudFiles(state: CloudState, enabled: Boolean, select: (String) -> Unit) {
+    Text(stringResource(R.string.cloud_files, state.selected.size, state.limit),
+        style = MaterialTheme.typography.labelLarge)
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 192.dp).testTag("cloud_files")) {
+        items(state.files, key = { it }) { file ->
+            val checked = file in state.selected
+            val available = enabled && (state.limit == 1 || checked || state.selected.size < state.limit)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(checked, available, Role.Checkbox) { select(file) }.padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Checkbox(checked, null, enabled = available)
+                Text(file, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Publication(task: CloudTask, repository: String) {
+    val message = when (task.publication) {
+        "pending", "publishing" -> stringResource(R.string.cloud_publishing)
+        "created" -> "https://github.com/$repository/pull/${task.prNumber}"
+        "failed" -> stringResource(R.string.cloud_pr_failed, task.prError)
+        "uncertain" -> stringResource(R.string.cloud_pr_unknown, "harnessy/${task.id}")
+        else -> return
+    }
+    SelectionContainer { Text(message, color = MaterialTheme.colorScheme.primary) }
 }
 
 private fun CloudTask.label() = when (decision.ifEmpty { status }) {
@@ -153,7 +214,18 @@ private fun CloudTask.label() = when (decision.ifEmpty { status }) {
 }
 
 @Composable
-internal fun PatchReview(preview: CloudPreview, enabled: Boolean, close: () -> Unit, decide: (Boolean) -> Unit) {
+internal fun PatchReview(preview: CloudPreview, enabled: Boolean, close: () -> Unit,
+                         repository: String = "", publish: (() -> Unit)? = null, decide: (Boolean) -> Unit) {
+    var confirm by remember(preview.task.id) { mutableStateOf(false) }
+    val mayPublish = publish != null && preview.decision == "approved" && preview.task.publication in listOf("", "failed")
+    if (confirm && mayPublish) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text(stringResource(R.string.cloud_publish)) },
+        text = { Text(stringResource(R.string.cloud_warning, repository, "harnessy/${preview.task.id}")) },
+        dismissButton = { TextButton({ confirm = false }) { Text(stringResource(R.string.cloud_cancel)) } },
+        confirmButton = { Button({ confirm = false; publish?.invoke() }, enabled = enabled,
+            modifier = Modifier.testTag("confirm_publish")) { Text(stringResource(R.string.cloud_create)) } }
+    )
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val chunks = remember(preview.patch) { preview.patch.chunked(4096) }
@@ -161,13 +233,17 @@ internal fun PatchReview(preview: CloudPreview, enabled: Boolean, close: () -> U
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Text(preview.task.title, style = MaterialTheme.typography.titleLarge)
-            Text(preview.task.path + " @ " + preview.task.revision)
+            Text(preview.task.path.replace(",", ", ") + " @ " + preview.task.revision)
             Text("SHA-256 " + preview.task.sha, style = MaterialTheme.typography.bodySmall)
         }
         items(chunks) { chunk ->
             Text(chunk, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
         }
         item {
+            Publication(preview.task, repository)
+            if (mayPublish) OutlinedButton({ confirm = true }, Modifier.testTag("publish_patch"), enabled) {
+                Text(stringResource(R.string.cloud_publish))
+            }
             when (preview.decision) {
                 "approved" -> Button({
                     scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("patch", preview.patch))) }
