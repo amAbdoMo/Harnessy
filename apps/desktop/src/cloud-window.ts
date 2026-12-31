@@ -41,7 +41,9 @@ export function openCloudWindow(locale: DesktopLocale, local: () => void): void 
     return serveWebDocument(request, join(app.getAppPath(), 'renderer'))
   })
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  const page = 'dsh-app://cloud/cloud.html?lang=' + locale.id
   contents.on('will-navigate', (event, url) => {
+    if (url === page) return
     event.preventDefault()
     if (url === 'dsh-app://cloud/local') {
       view.close()
@@ -53,7 +55,7 @@ export function openCloudWindow(locale: DesktopLocale, local: () => void): void 
     current = undefined
   })
   view.once('ready-to-show', () => { if (!view.isDestroyed()) view.show() })
-  void view.loadURL('dsh-app://cloud/cloud.html?lang=' + locale.id).catch(() => {
+  void view.loadURL(page).catch(() => {
     if (!view.isDestroyed()) view.close()
   })
 }

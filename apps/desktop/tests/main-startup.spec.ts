@@ -114,6 +114,10 @@ const harness = await vi.hoisted(async () => {
     readonly urls: string[] = []
     readonly webContents = Object.assign(new EventEmitter(), {
       id: 42,
+      session: {
+        protocol: { handle: vi.fn(), unhandle: vi.fn() },
+        setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(),
+      },
       setWindowOpenHandler: vi.fn(),
       insertCSS: vi.fn(async () => 'blur'),
       removeInsertedCSS: vi.fn(async () => {}),
@@ -1001,6 +1005,32 @@ describe('desktop main startup', () => {
     listener(event, 'zh-CN', '#fff', '#000')
     expect(window.setTitleBarOverlay).not.toHaveBeenCalled()
     expect(harness.menu.setApplicationMenu).toHaveBeenCalledOnce()
+  })
+
+  it('allows the Cloud window to reload on disconnect and blocks other navigation', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    const sender = harness.windows[0]!.webContents
+    const popup = harness.handlers.get(DESKTOP_IPC.windowsMenu)!({ sender, senderFrame: sender.mainFrame }, 'application', 48, 34)
+    const command = harness.menu.buildFromTemplate.mock.lastCall![0].find(item => item.label === en.cloudMenu)!
+    harness.popup.mock.lastCall![0].callback!()
+    await popup
+    ;(command.click as () => void)()
+    const cloud = harness.windows.at(-1)!
+    const page = cloud.webContents.getURL()
+    expect(page).toMatch(/^dsh-app:\/\/cloud\/cloud\.html\?lang=/u)
+    const blocked = (url: string) => {
+      const preventDefault = vi.fn()
+      cloud.webContents.emit('will-navigate', { preventDefault }, url)
+      return preventDefault.mock.calls.length > 0
+    }
+    expect(blocked(page)).toBe(false)
+    expect(blocked(page + '&extra=1')).toBe(true)
+    expect(blocked('https://example.com')).toBe(true)
+    expect(cloud.isDestroyed()).toBe(false)
+    expect(blocked('dsh-app://cloud/local')).toBe(true)
+    expect(cloud.isDestroyed()).toBe(true)
   })
 
   it('maps Windows caption menus to localized native commands and rejects foreign popup requests', async () => {
